@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+node_modules/
+.gradle/
+build/
+local.properties
+*.jks
+*.p12
+*.keystore
+*.apk
+*.aab
