@@ -9,7 +9,9 @@ import urllib.request
 import urllib.error
 from dataclasses import asdict
 from pathlib import Path
-from behavioral import SearchRuntime
+from behavioral import SearchRuntime, Dynamics, Strategy
+from research import (Projects, project_chat, totals, output_tokens, instruction,
+                      missing_execution, MARKER, ledger)
 from chat_checks import extract_checks
 from code_runner import find_runs, result_message, run_code
 from runtime_v2 import Evidence, Verdict, claim_id
@@ -58,6 +60,7 @@ class Provider:
         self.model = model
         self.calls = 0
         self.usage = []
+        self.limit = MAX_OUT
 
     def request(self, path, body=None):
         req = urllib.request.Request(self.base + path, None if body is None else
@@ -152,6 +155,8 @@ class Provider:
                     detail = e.get("message", "") if isinstance(e, dict) else str(e or err.get("message") or "")
                 except Exception:
                     pass
+                if exc.code == 429 and re.search(r"session usage limit|insufficient.quota|out of credits", detail, re.I):
+                    raise ProviderError(self.name, exc.code, detail) from None
                 if exc.code in RETRY_CODES and attempt < len(RETRY_DELAYS) and not cancelled():
                     time.sleep(RETRY_DELAYS[attempt])
                     continue
@@ -216,7 +221,7 @@ class Provider:
                 return {"code": raw or ""}
 
         if self.name == "openai":
-            body = {"model": self.model, "input": messages, "max_output_tokens": MAX_OUT, "store": False, "stream": True}
+            body = {"model": self.model, "input": messages, "max_output_tokens": self.limit, "store": False, "stream": True}
             if system:
                 body["instructions"] = system
             if tools:
@@ -241,7 +246,7 @@ class Provider:
                 elif t in ("error", "response.failed"):
                     raise RuntimeError("openai: " + json.dumps(ev.get("error") or ev.get("response", {}).get("error"))[:300])
         elif self.name == "anthropic":
-            body = {"model": self.model, "max_tokens": ANTHROPIC_OUT, "messages": messages, "stream": True}
+            body = {"model": self.model, "max_tokens": min(self.limit, ANTHROPIC_OUT), "messages": messages, "stream": True}
             if system:
                 body["system"] = system
             if tools:
@@ -271,7 +276,7 @@ class Provider:
                 self.last_tool_calls.append({"id": c["id"], "name": c["name"], "arguments": args_of(c["json"])})
         elif self.name.startswith("ollama"):
             full = ([{"role": "system", "content": system}] if system else []) + messages
-            body = {"model": self.model, "stream": True, "messages": full, "options": {"num_predict": MAX_OUT}}
+            body = {"model": self.model, "stream": True, "messages": full, "options": {"num_predict": self.limit}}
             if tools:
                 body["tools"] = [{"type": "function", "function": TOOL_SPEC}]
             for line in self._stream_lines("/chat", body, cancelled):
@@ -293,7 +298,7 @@ class Provider:
                     self.stop_reason = ev.get("done_reason") or ""
         else:
             full = ([{"role": "system", "content": system}] if system else []) + messages
-            body = {"model": self.model, "max_tokens": MAX_OUT, "messages": full, "stream": True}
+            body = {"model": self.model, "max_tokens": self.limit, "messages": full, "stream": True}
             if tools:
                 body["tools"] = [{"type": "function", "function": TOOL_SPEC}]
             for ev in sse(self._stream_lines("/chat/completions", body, cancelled)):
@@ -384,7 +389,7 @@ SUBSTRATE_PROMPT = (
     "Work under the Appendix B protocol: decompose -> skeptical attack -> independent verification -> conclusion. "
     "Structure every substantive answer with the headings DECOMPOSE, ATTACK, VERIFY and CONCLUDE, each used once "
     "per reply. Under ATTACK, try at least two ways your first idea could be wrong. Under VERIFY, state concrete "
-    "checks and say plainly which claims remain unverified. Never present unverified claims as proven."
+    "checks and say plainly which claims remain unverified. Put each main hypothesis on a separate line starting CLAIM: . Never present unverified claims as proven."
 )
 PROTOCOL_WITH_CODE = (
     "When you can run code, run it during VERIFY. After results come back, continue from where you stopped: "
@@ -407,11 +412,34 @@ CODE_PROMPT = (
 TOOL_PROMPT = (
     "You have a run_python tool that executes Python 3 (standard library only) and returns stdout and stderr. "
     "Call it for any calculation, search or exhaustive check instead of working it out by hand, and print the "
-    "values you need. Do not just say you will compute something: call the tool in this reply. "
+    "values you need. Do not just say you will compute something: call the tool in this reply. Never imitate a tool event or invent output. "
     "Give your best answer early, then confirm it with the tool. At most {rounds} rounds of tool calls per reply."
 )
 CODE_ROUNDS = 4
 CODE_RUNS_PER_ROUND = 3
+
+
+def record_runs(text, results):
+    # The UI sees segments. History uses structured executions, never synthetic "[ran code]" prose.
+    return [dict(role="assistant", content=text.strip() or "Computation requested.", executions=results),
+            dict(role="user", content=result_message(results), feedback=True)]
+
+
+def replay(provider, results, text, native):
+    """Rebuild provider-native history without API secrets or hidden model state."""
+    from uuid import uuid4
+    calls = [dict(id="call_" + uuid4().hex[:20], name="run_python", arguments={"code": r["code"]})
+             for r in results]
+    if not native:
+        return [dict(role="assistant", content=(text + "\nPrevious computation:\n" + result_message(results)).strip())]
+    outputs = [result_message([r]) for r in results]
+    if provider.name == "openai":
+        items = [dict(role="assistant", content=text)] if text else []
+        for c, output in zip(calls, outputs):
+            items.extend([dict(type="function_call", call_id=c["id"], name=c["name"], arguments=json.dumps(c["arguments"])),
+                          dict(type="function_call_output", call_id=c["id"], output=output)])
+        return items
+    return provider.tool_followup(text, calls, outputs)
 
 
 def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinking=lambda s: None,
@@ -419,6 +447,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     messages = req.get("messages")
     if type(messages) is not list or not 1 <= len(messages) <= 400:
         raise ValueError("messages must be a list of 1-400 turns")
+    p = Provider(**req["provider"])
     clean = []
     for m in messages:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") \
@@ -426,8 +455,14 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             raise ValueError("each message needs role user/assistant and text content")
         if len(m["content"]) > 100000:
             raise ValueError("message too long")
-        clean.append({"role": m["role"], "content": m["content"]})
-    if clean[-1]["role"] != "user":
+        if m.get("feedback"):
+            continue  # generated from structured results below
+        content = MARKER.sub("", m["content"]).strip()
+        if m["role"] == "assistant" and m.get("executions"):
+            clean += replay(p, m["executions"], content, req.get("code") and req.get("native_tools", True))
+        elif content:
+            clean.append({"role": m["role"], "content": content})
+    if not clean or clean[-1].get("role") != "user":
         raise ValueError("last message must be from the user")
     system = req.get("system") or ""
     if not isinstance(system, str) or len(system) > 20000:
@@ -438,17 +473,46 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     system = (FORMAT_PROMPT + "\n\n" + system).strip()
     tools = bool(req.get("code"))
     native = tools and req.get("native_tools", True)
+    adaptive = bool(req.get("adaptive") and req.get("protocol"))
+    state0, recent = Dynamics(), []
+    if adaptive and directory is not None:
+        rt = agent_store(directory, p)
+        try:
+            state0 = rt.dynamics
+            recent = [Strategy(json.loads(row[0])["strategy"]) for row in rt.db.execute(
+                "SELECT data FROM events WHERE kind='chat_strategy' ORDER BY seq DESC LIMIT 3")][::-1]
+        finally:
+            rt.close()
+    strategy, guidance = instruction(state0, recent)
+    if adaptive:
+        system = "Research strategy: " + guidance + "\n" + system
     base_system = system
     def system_for(native_):
         if not tools:
             return base_system
         prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=CODE_ROUNDS)
         return (prompt + "\n\n" + base_system).strip()
-    p = Provider(**req["provider"])
     start = time.monotonic()
     convo, turns, segments, texts, thoughts = list(clean), [], [], [], []
     fallback_note = ""
-    for round_ in range(CODE_ROUNDS + 1):
+    repaired = blocked = revised = False
+    prior = req.get("_prior", [])
+    if prior:
+        segments.extend(prior)
+        convo.extend(replay(p, prior, "", native))
+        turns.extend(record_runs("", prior))
+    budget = min(MAX_OUT, int(req.get("output_budget", MAX_OUT)))
+    rounds = min(CODE_ROUNDS, max(0, int(req.get("rounds", CODE_ROUNDS))))
+    remaining = rounds
+    for round_ in range(rounds + 3):
+        if cancelled():
+            break
+        if "output_budget" in req:
+            p.limit = budget - sum(output_tokens(u) for u in p.usage)
+            if p.limit < 16 or (p.usage and not output_tokens(p.usage[-1])):
+                blocked = True
+                segments.append(dict(type="notice", text="Output budget exhausted or usage unavailable."))
+                break
         try:
             if on_delta is None and not native:
                 text = p.complete(convo, system_for(False))
@@ -463,6 +527,10 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                 fallback_note = "This model doesn't support tool calls; using code blocks instead."
                 text = p.stream(convo, system_for(False), on_delta or (lambda t: None), cancelled, on_thinking)
                 p.last_tool_calls = []
+            elif repaired:
+                blocked = True
+                segments.append(dict(type="notice", text="UNEXECUTED · Provider could not complete the correction."))
+                break
             else:
                 raise
         thoughts.append(getattr(p, "last_thinking", "") or "")
@@ -474,12 +542,36 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             segments.append({"type": "text", "text": text})
         fenced = find_runs(text) if tools and not calls and not cancelled() else []
         if not calls and not fenced:
-            turns.append({"role": "assistant", "content": text})
+            suspect = missing_execution(text, req.get("protocol") and not any(s["type"] == "run" for s in segments))
+            if suspect and tools and remaining and not repaired and not cancelled():
+                repaired = True
+                segments.append(dict(type="notice", text="No Python run received. Requesting one correction…"))
+                convo.extend([dict(role="assistant", content=MARKER.sub("", text).strip() or "Verification pending."),
+                              dict(role="user", content="The app received no execution request. Call run_python now."
+                                   if native else "Submit the calculation as a python run block now.")])
+                texts.pop()  # never score claims from the rejected draft
+                continue
+            unexecuted = (suspect or repaired and not any(s["type"] == "run" for s in segments))
+            if unexecuted:
+                blocked = True
+                segments.append(dict(type="notice", text="UNEXECUTED · No corresponding Python run. Computation remains inconclusive."))
+            if adaptive and not revised and not blocked and not cancelled() and req.get("verify", True):
+                failures = [c for c in extract_checks(text) if c["verdict"] == "refuted"]
+                if failures:
+                    revised = True
+                    segments.append(dict(type="notice", text="Independent check failed. Rechecking assumptions once."))
+                    convo.extend([dict(role="assistant", content=text), dict(role="user",
+                        content="Independent refutation: " + failures[0]["detail"] +
+                        ". Change methods and correct the answer. State any unresolved conflicts.")])
+                    continue
+            turns.append({"role": "assistant", "content": MARKER.sub("", text).strip() or "(unexecuted)"})
             break
-        if round_ == CODE_ROUNDS:
-            segments.append({"type": "notice", "text": f"Stopped after {CODE_ROUNDS} rounds of code runs."})
+        if remaining == 0:
+            blocked = True
+            segments.append({"type": "notice", "text": f"UNEXECUTED · Stopped after {rounds} rounds of code runs."})
             turns.append({"role": "assistant", "content": text or "(stopped before answering)"})
             break
+        remaining -= 1
         codes = [str((c.get("arguments") or {}).get("code") or "") for c in calls] if calls else fenced
         results = []
         for code in codes[:CODE_RUNS_PER_ROUND]:
@@ -495,20 +587,30 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             turns.append({"role": "assistant", "content": text or "(stopped)"})
             break
         feedback = result_message(results)
+        if adaptive and any(not r["ok"] for r in results):
+            guidance = "A check failed. Simplify the failing case and change methods before retrying."
+            strategy = Strategy.REDUCE
+            base_system += "\n" + guidance
         if calls:
             outputs = [result_message([r]) for r in results]
             calls = calls[:len(results)]
             convo += p.tool_followup(text, calls, outputs)
         else:
             convo += [{"role": "assistant", "content": text}, {"role": "user", "content": feedback}]
-        shown = (text.strip() + "\n\n" if text.strip() else "") + "\n\n".join(
-            f"[ran code]\n```python\n{r['code'].rstrip()}\n```" for r in results)
-        turns += [{"role": "assistant", "content": shown}, {"role": "user", "content": feedback}]
+        turns.extend(record_runs(text, results))
+    if repaired and not any(r["type"] == "run" for r in segments) and not texts:
+        blocked = True
+        texts.append("UNEXECUTED · No result received. Verification remains inconclusive.")
+        segments.append(dict(type="notice", text=texts[-1]))
+        turns.append(dict(role="assistant", content=texts[-1]))
     if fallback_note:
         segments.insert(0, {"type": "notice", "text": fallback_note})
     thinking = "\n\n".join(t for t in thoughts if t)
     full = "\n\n".join(texts)
-    base = {"usage": p.usage[-1] if p.usage else {}, "seconds": time.monotonic() - start,
+    base = {"usage": totals(p.usage), "round_usage": p.usage, "calls": p.calls,
+            "strategy": strategy.value if adaptive else "fixed" if req.get("protocol") else "standard",
+            "recovered": repaired and not blocked and any(s.get("ok") for s in segments),
+            "revised": revised, "seconds": time.monotonic() - start,
             "provider": p.name, "model": p.model, "thinking": thinking, "segments": segments,
             "runs": sum(1 for s in segments if s["type"] == "run")}
     if not full.strip() and not cancelled():
@@ -520,10 +622,15 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
         segments.append({"type": "notice", "text": "The model returned no answer after the code results."})
     checks = extract_checks(full) if req.get("verify", True) else []
     state = None
-    if directory is not None and checks:
-        state = observe_checks(directory, p, checks)
+    runs = [s for s in segments if s["type"] == "run"]
+    truncated = getattr(p, "stop_reason", "") in ("length", "max_tokens", "max_output_tokens")
+    blocked |= truncated or bool(cancelled()) or bool(runs and not runs[-1]["ok"])
+    evidence = ledger(messages[-1]["content"], full, runs, checks, blocked)
+    if directory is not None and (checks or adaptive) and not cancelled():
+        state = observe_checks(directory, p, checks, strategy if adaptive else None, blocked, runs)
     return {**base, "text": full, "turns": turns, "checks": checks, "state": state,
-            "truncated": getattr(p, "stop_reason", "") in ("length", "max_tokens", "max_output_tokens"),
+            "ledger": evidence, "inconclusive": any(row["status"] == "inconclusive" for row in evidence),
+            "truncated": truncated,
             "cancelled": bool(cancelled())}
 
 
@@ -533,13 +640,19 @@ def agent_store(directory, p):
     return SearchRuntime(str(Path(directory) / f"chat-{ident}.sqlite"))
 
 
-def observe_checks(directory, p, checks):
+def observe_checks(directory, p, checks, strategy=None, blocked=False, runs=()):
     """Feed independent check outcomes into this model's persistent substrate state."""
     rt = agent_store(directory, p)
     try:
         from uuid import uuid4
         run_id = uuid4().hex
         rt._event(run_id, "chat_turn", {"provider": p.name, "model": p.model, "checks": len(checks)})
+        if strategy:
+            rt._event(run_id, "chat_strategy", {"strategy": strategy.value})
+            if blocked or not checks:
+                rt._observation(run_id, "inconclusive", {"blocked": blocked}, True)
+            if len({r["code"] for r in runs}) < len(runs):
+                rt._observation(run_id, "duplicate", {}, True)
         for c in checks:
             rt._observation(run_id, c["verdict"], {"claim": c["claim"], "kind": c["kind"],
                                                    "detail": c["detail"]}, True)
@@ -613,7 +726,18 @@ def handle(req, directory, on_delta=None, cancelled=lambda: False, on_thinking=l
         return Provider(**req["provider"]).models()
     if action == "run":
         return run(req, directory)
+    if action == "project":
+        return Projects(directory).action(req)
+    if action == "check":
+        from engines import check
+        result = check(req["engine"], req["input"])
+        if req.get("project"):
+            Projects(directory).save(req["project"], req["input"], result)
+        return result
     if action == "chat":
+        req.pop("_prior", None)
+        if req.get("project"):
+            return project_chat(req, directory, lambda q, save: chat(q, directory, on_delta, cancelled, on_thinking, save), on_tool)
         return chat(req, directory, on_delta, cancelled, on_thinking, on_tool)
     if action == "state":
         return chat_state(req, directory)

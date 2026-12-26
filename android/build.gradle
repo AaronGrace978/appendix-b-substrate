@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+    id 'com.chaquo.python' version '16.1.0'
+}
+
+android {
+    namespace 'io.bostonai.appendix'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.bostonai.appendix'
+        minSdk 26
+        targetSdk 35
+        versionName new groovy.json.JsonSlurper().parse(file('../desktop/package.json')).version
+        versionCode 10000
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        testInstrumentationRunner 'io.bostonai.appendix.Smoke'
+    }
+    sourceSets.main.assets.srcDir 'build/generated/worker'
+}
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        buildPython 'python3.12'
+        pip { install 'certifi==2025.11.12' }
+    }
+    sourceSets.main.srcDir 'build/generated/shared'
+}
+tasks.register('sharedRuntime', Sync) {
+    from '..'
+    include 'behavioral.py','runtime_v2.py','desktop_bridge.py','chat_checks.py','code_runner.py','research.py','engines.py'
+    into 'build/generated/shared'
+}
+tasks.register('workerAssets', Sync) {
+    from 'node_modules/pyodide'
+    include 'pyodide.js','pyodide.asm.js','pyodide.asm.wasm','pyodide-lock.json','python_stdlib.zip','*.md'
+    into 'build/generated/worker'
+    doLast {
+        if (!file('build/generated/worker/pyodide.asm.wasm').exists()) throw new GradleException("Run npm ci in android first")
+    }
+}
+tasks.configureEach { task ->
+    if (task.name.contains('Python') || task.name == 'preBuild') task.dependsOn 'sharedRuntime'
+    if (task.name == 'preBuild' || task.name.startsWith('merge') && task.name.endsWith('Assets')) task.dependsOn 'workerAssets'
+}
