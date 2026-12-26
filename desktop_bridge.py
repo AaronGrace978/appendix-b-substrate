@@ -16,6 +16,17 @@ from chat_checks import extract_checks
 from code_runner import find_runs, result_message, run_code
 from runtime_v2 import Evidence, Verdict, claim_id
 
+def clean_unicode(value):
+    """Preserve Unicode scalars and repair lone UTF-16 units from escaped JSON."""
+    if isinstance(value, str) and re.search(r"[\ud800-\udfff]", value):
+        return value.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    if isinstance(value, list):
+        return [clean_unicode(x) for x in value]
+    if isinstance(value, dict):
+        return {clean_unicode(k): clean_unicode(v) for k, v in value.items()}
+    return value
+
+
 PROVIDERS = {
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
     "anthropic": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
@@ -68,7 +79,7 @@ class Provider:
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
                 with urllib.request.urlopen(req, timeout=120) as res:
-                    return json.loads(res.read(8 * 1024 * 1024))
+                    return clean_unicode(json.loads(res.read(8 * 1024 * 1024)))
             except urllib.error.HTTPError as exc:
                 if exc.code in RETRY_CODES and attempt < len(RETRY_DELAYS):
                     time.sleep(RETRY_DELAYS[attempt])
@@ -192,6 +203,7 @@ class Provider:
 
         def think(text):
             if text:
+                text = clean_unicode(text)
                 thoughts.append(text)
                 on_thinking(text)
 
@@ -208,6 +220,7 @@ class Provider:
 
         def emit(text):
             if text:
+                text = clean_unicode(text)
                 parts.append(text)
                 on_delta(text)
 
@@ -444,7 +457,7 @@ def replay(provider, results, text, native):
 
 def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinking=lambda s: None,
          on_tool=lambda r: None):
-    messages = req.get("messages")
+    messages = clean_unicode(req.get("messages"))
     if type(messages) is not list or not 1 <= len(messages) <= 400:
         raise ValueError("messages must be a list of 1-400 turns")
     p = Provider(**req["provider"])
@@ -600,9 +613,13 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
         for code in codes[:CODE_RUNS_PER_ROUND]:
             if cancelled():
                 break
-            r = run_code(code) if code.strip() else {
-                "code": code, "stdout": "", "stderr": "run_python was called without code.", "exit": 1,
-                "timed_out": False, "ok": False, "seconds": 0}
+            if clean_unicode(code) != code:
+                r = dict(code=clean_unicode(code), stdout="", stderr="Invalid Unicode in Python source. Please regenerate it.",
+                         exit=1, timed_out=False, ok=False, seconds=0)
+            else:
+                r = run_code(code) if code.strip() else {
+                    "code": code, "stdout": "", "stderr": "run_python was called without code.", "exit": 1,
+                    "timed_out": False, "ok": False, "seconds": 0}
             results.append(r)
             segments.append({"type": "run", **r})
             on_tool(r)
@@ -750,6 +767,7 @@ def run(req, directory):
 
 def handle(req, directory, on_delta=None, cancelled=lambda: False, on_thinking=lambda s: None,
            on_tool=lambda r: None):
+    req = clean_unicode(req)
     action = req.get("action")
     if action == "models":
         return Provider(**req["provider"]).models()
@@ -826,6 +844,9 @@ def serve(directory, stdin=sys.stdin, stdout=sys.stdout):
 
 
 def main():
+    # Node writes UTF-8 bytes to the pipe regardless of the Windows ANSI code page.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     directory = Path(sys.argv[1])
     directory.mkdir(parents=True, exist_ok=True)
     if "--serve" in sys.argv[2:]:

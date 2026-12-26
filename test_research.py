@@ -124,3 +124,29 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(len(report["records"]),16)
         self.assertEqual([a["verified"] for a in report["summary"].values()], [4]*4)
         self.assertNotIn("never-save-this-key", json.dumps(report))
+
+    def test_windows_pipe_preserves_math_and_repairs_invalid_json(self):
+        import os
+        import subprocess
+        import sys
+        name = "₁ → 𝔽₃ 🧪"
+        for mode in ([], ["--serve"]):
+            req = dict(id=3, action="project", op="create", name=name + "X")
+            payload = json.dumps(req, ensure_ascii=False).replace("X", r"\udc81")
+            with subprocess.Popen([sys.executable, str(Path(__file__).with_name("desktop_bridge.py")),
+                                   str(self.root), *mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  env={**os.environ, "PYTHONIOENCODING":"cp1252:surrogateescape"}) as proc:
+                proc.stdin.write((payload+"\n").encode())
+                proc.stdin.flush()
+                if mode:
+                    self.assertTrue(json.loads(proc.stdout.readline())["ready"])
+                result = json.loads(proc.stdout.readline())
+            self.assertEqual(result["value"]["name"], name+"\ufffd")
+
+    def test_bad_provider_character_does_not_lose_completed_runs(self):
+        r, _ = self.ask(reply(run="print(42)"), reply("₁\udc81 6 * 7 = 42."), project=self.pid)
+        self.assertEqual(r["runs"], 1)
+        self.assertIn("₁\ufffd", r["text"])
+        report = self.store.action(dict(op="export", project=self.pid, format="md"))
+        self.assertIn("print(42)", report)
+        report.encode("utf-8")
