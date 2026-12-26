@@ -30,13 +30,10 @@ tasks.register('sharedRuntime', Sync) {
     include 'behavioral.py','runtime_v2.py','desktop_bridge.py','chat_checks.py','code_runner.py','research.py','engines.py'
     into 'build/generated/shared'
 }
-tasks.register('workerAssets', Sync) {
-    from 'node_modules/pyodide'
-    include 'pyodide.js','pyodide.asm.js','pyodide.asm.wasm','pyodide-lock.json','python_stdlib.zip','*.md'
-    into 'build/generated/worker'
-    doLast {
-        if (!file('build/generated/worker/pyodide.asm.wasm').exists()) throw new GradleException("Run npm ci in android first")
-    }
+tasks.register('workerAssets', Exec) {
+    inputs.files 'bundle.cjs', 'worker.js', 'package-lock.json'
+    outputs.file 'build/generated/worker/runner.js'
+    commandLine 'node', 'bundle.cjs'
 }
 tasks.configureEach { task ->
     if (task.name.contains('Python') || task.name == 'preBuild') task.dependsOn 'sharedRuntime'

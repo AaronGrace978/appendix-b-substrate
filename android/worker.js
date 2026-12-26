@@ -1,5 +1,10 @@
 'use strict';
-importScripts('pyodide.js');
+self.fetch = async url => {
+  const file = new URL(url, self.location.href).pathname.slice(1);
+  if (!Object.hasOwn(files,file)) throw Error('Offline Python worker');
+  const bytes = Uint8Array.from(atob(files[file]), c => c.charCodeAt(0));
+  return new Response(bytes,{headers:{'content-type':file.endsWith('.wasm')?'application/wasm':'application/octet-stream'}});
+};
 onmessage = async ({data}) => {
   let stdout = '', stderr = '', ok = false;
   try {

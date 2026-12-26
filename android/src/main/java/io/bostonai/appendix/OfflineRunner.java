@@ -12,8 +12,7 @@ import org.json.*;
 final class OfflineRunner {
     private static final String ROOT = "https://appassets.androidplatform.net/";
     private static final Set<String> FILES = new HashSet<>(Arrays.asList(
-        "shell.html","shell.js","runner.js","pyodide.js","pyodide.asm.js",
-        "pyodide.asm.wasm","python_stdlib.zip","pyodide-lock.json"));
+        "shell.html","shell.js","runner.js"));
     private final Activity owner;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final CountDownLatch done = new CountDownLatch(1);
@@ -53,7 +52,7 @@ final class OfflineRunner {
                                   file.endsWith(".json") ? "application/json" : "application/octet-stream";
                     try {
                         Map<String,String> headers = new HashMap<>();
-                        headers.put("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'");
+                        headers.put("Content-Security-Policy", "default-src 'none'; connect-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'");
                         return new WebResourceResponse(mime, null, 200, "OK", headers, owner.getAssets().open(file));
                     } catch (IOException ignored) {}
                 }
