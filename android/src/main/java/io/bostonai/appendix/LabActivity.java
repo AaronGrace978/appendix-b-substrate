@@ -169,13 +169,14 @@ public class LabActivity extends Activity {
                     if(isDestroyed())return;
                     finishRequest();
                     if(chat)open(pid);
+                    else if(project==null && !pid.isEmpty()){pid="";refresh();}
                     show(message.substring(0,Math.min(260,message.length())));
                 });
             }
         });
     }
     private void finishRequest(){
-        live=null; busy=false; send.setEnabled(true);send.setText("Send  ↑");
+        live=null; busy=false; prompt.setEnabled(true); send.setEnabled(true);send.setText("Send  ↑");
         status.setText(model.isEmpty()?"Offline checks available · choose a model to chat":provider+"  /  "+model);
     }
     private JSONObject config(){return obj("name",provider,"model",model,"key",key);}
@@ -214,6 +215,7 @@ public class LabActivity extends Activity {
     private void ask(String question,boolean resume){
         if(busy||question.isEmpty()||project==null)return;
         if(model.isEmpty()||key.isEmpty()){configure();return;}
+        prompt.setEnabled(false);
         page="Chat";draw();
         text(card(),question,16,MINT,true); live=text(card(),"Connecting…",15,INK,false);bottom();
         request(obj("action","chat","project",pid,"provider",config(),"protocol",protocol,"adaptive",adapt,
@@ -294,13 +296,20 @@ public class LabActivity extends Activity {
             text(c,evidence?"No checks yet":"What are you testing?",23,INK,true);
             text(c,"Use the Lab for an offline check or connect a model to explore a question. Runs and claims stay in this project.",15,PALE,false);
             button(c,"Try a local check  →",MINT,()->{page="Lab";draw();});
-            if(!evidence)button(c,"Choose a model  →",PURPLE,this::configure);
+            if(!evidence){
+                button(c,"Choose a model  →",PURPLE,this::configure);
+                LinearLayout starters=card();
+                text(starters,"START A QUESTION",12,PURPLE,true);
+                starter(starters,"Coin patterns","Does HTH or HTT appear first more often with a fair coin? Verify using exact fractions.");
+                starter(starters,"Random walks","Can adding a shortcut to a graph increase a hitting time? Find and check a small example.");
+                starter(starters,"Prime runs","Find the first nonnegative n where n² + n + 41 is composite. Check each earlier value.");
+            }
         }
         for(int i=0;i<items.length();i++){
             JSONObject item=items.optJSONObject(evidence?items.length()-1-i:i);
             JSONObject r=item.optJSONObject("result");String q=item.optString("question");
             LinearLayout c=card();text(c,q,16,MINT,true).setTextIsSelectable(true);
-            text(c,r.optString("model")+"  ·  "+r.optString("strategy","local check"),12,PALE,false);
+            text(c,r.optString("model")+"  ·  "+r.optString("strategy","local check").replace('_',' '),12,PALE,false);
             if(!evidence){
                 JSONArray segments=r.optJSONArray("segments");
                 if(segments==null||segments.length()==0)text(c,r.optString("text"),15,INK,false).setTextIsSelectable(true);
@@ -322,7 +331,13 @@ public class LabActivity extends Activity {
             }
             if(item.optString("status").equals("paused"))button(c,"Resume from checkpoint",AMBER,()->ask(q,true));
         }
-        if(!evidence)bottom();
+        if(!evidence && items.length()>0)bottom();
+    }
+    private void starter(LinearLayout parent,String label,String question){
+        TextView v=button(parent,label+"   ↗",INK,()->{
+            prompt.setText(question);prompt.setSelection(question.length());prompt.requestFocus();
+        });
+        v.setGravity(Gravity.CENTER_VERTICAL);
     }
     private void inspect(JSONObject s){
         String source=s.optString("code");
@@ -342,11 +357,12 @@ public class LabActivity extends Activity {
         EditText word=field(e,"Word","strawberry"),letter=field(e,"Target letter","r");
         button(e,"Run experiment",PURPLE,()->{
             if(key.isEmpty()||model.isEmpty()){configure();return;}
-            request(obj("action","run","provider",config(),"mode","letters","word",value(word),"letter",value(letter),
+            request(obj("action","run","project",pid,"provider",config(),"mode","letters","word",value(word),"letter",value(letter),
                 "adaptive",adapt,"budget",4),res->{
                 JSONObject r=((JSONObject)res).optJSONObject("result");
                 text(e,r.optString("verdict")+" · "+r.optString("reason"),15,MINT,true);
                 text(e,r.optString("candidates"),13,PALE,false).setTextIsSelectable(true);
+                request(obj("action","project","op","open","project",pid),snapshot->project=(JSONObject)snapshot);
             });
         });
         LinearLayout d=card();text(d,"Research settings",19,INK,true);

@@ -21,11 +21,35 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
+## Release 1.0 · Windows and Android
+
+Download the [Windows x64 installer or signed Android APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.0). Check the matching SHA-256 file before installation. The Windows installer is unsigned. The [Android guide](android/README.md) covers supported phones, installation and local builds.
+
+### A research session
+
+1. Create a **Project** to save work on this device. Branch it before testing a different hypothesis. On desktop the unsaved chat remains available. The phone starts with a local notebook.
+2. Try **Evidence** on desktop or **Lab** on Android with `91 is prime. 7 × 8 = 56.` Both claims can be checked offline. The model never chooses its own evidence status.
+3. Connect a model and try **Adaptive**. The next strategy uses the model's stored dynamics and recent strategies. Unexpected refutations prompt a search for counterexamples. Repetition calls for another method and strain favors smaller subproblems. A failed calculation prompts a simpler check. High skepticism can request a second calculation. The model can ignore instructions, and different snippets can share mistakes.
+4. A simulated execution marker or unfinished verification with a plain Python block can trigger one correction when Code is enabled. Only real native tool requests and explicit `python run` fences can execute. Plain code examples stay inert. Missing execution is flagged. An independent refutation can prompt one revision. Corrections and cross-checks can add provider calls. Usage is summed across rounds when available.
+5. Inspect **Evidence**. A model's `CLAIM:` line starts as proposed unless it matches a checked statement. A successful run is executed. Independent checks can verify or refute individual claims. Unrecognized statements, missing evidence and conflicting findings cannot certify the answer. Only a successful Lean check of the displayed proposition receives the formal proof label. Model prose and phase headings are not verdicts.
+6. **Resume from checkpoint** sends the question and recorded runs back to the selected model after an interruption. Each run is saved before requesting a follow-up. No process or Python globals are restored. The model can request another run. Reuse a script from its run card or export the notebook as Markdown or JSON.
+
+Projects contain local, unencrypted questions, answers, snippets and outputs. Exports include this material. Provider keys and private reasoning streams are excluded. The selected provider receives recent project conversation context, including prior code results. Use care when switching providers. The model's aggregate state and check history live separately from projects. Removing a project leaves that state intact.
+
+### Compare the four chat conditions
+
+```sh
+python benchmark_chat.py
+python benchmark_chat.py --live --provider ollama-local --model YOUR_MODEL --trials 3 --seed 42 --tokens 4096 --rounds 2 > report.json
+```
+
+Preview mode prints generated tasks and independent oracles without making requests. Live mode uses the same model and randomized, paired tasks across standard chat, Python alone, fixed Protocol with Python, and adaptive Protocol with Python. There are 16 turns per trial, plus any tool and correction calls. All arms have the same output-token ceiling. The three tool-enabled arms have the same round ceiling, up to three snippets per round. State is isolated by condition and trial. The scorer reads final integer answers outside code fences. It counts completions, correct answers within a reported budget, incorrect explicit answers, corrected results, calls, runs, seconds and usage. Missing usage prevents budget-qualified credit. Input costs and actual work can differ. This small harness has no measured advantage to report. Use multiple held-out seeds and inspect raw records before drawing conclusions.
+
 ## Why it exists
 
 Language models are good at proposing answers and bad at knowing when they're wrong. Ask one for the smallest n > 10,000 whose Collatz sequence takes at least 260 steps, and a strong reasoning model will often spend its whole output budget doing arithmetic in its head, then stop without answering.
 
-Appendix B puts the model inside a workflow it can't skip:
+The experiment runtime enforces the following workflow. Chat uses prompts, bounded retries and independent checks on recognized claims.
 
 | Phase | What happens | Enforced by |
 |---|---|---|
@@ -91,7 +115,7 @@ FIRST_QUALIFYING 10971 STEPS 267 PEAK 975400
 MAX_BELOW_CANDIDATE_(steps,n): (254, 10617)
 ```
 
-Each run is restricted: 15-second limit, no network, no process spawning, and file reads, writes and listings only inside a throwaway temp folder, so code can't read your files and send them to a cloud model. It is a guard-rail against accidents, not a security sandbox. Use models you trust.
+Each Windows run is restricted: 15-second limit, no network, no process spawning, and file reads, writes and listings only inside a throwaway temp folder, so code can't read your files and send them to a cloud model. It is a guard-rail against accidents, not a security sandbox. Use models you trust.
 
 ```python
 from code_runner import run_code
@@ -264,14 +288,14 @@ python substrate.py                 # original primality-conjecture demonstratio
 python benchmark_behavioral.py      # synthetic controller-wiring benchmark (not evidence about real LLMs)
 ```
 
-Every push to `main` builds the Windows installer, installs it silently on a clean runner, launch-checks it, and publishes release `v<version>` from `desktop/package.json`.
+A release-relevant push to `main` builds the Windows installer, installs it silently on a clean runner, launch-checks it, and publishes release `v<version>` from `desktop/package.json`.
 
 ## Scope and honest limits
 
 - The substrate governs an agent's **external** workflow. It can't make a model's private reasoning follow the protocol, and it can't prove arbitrary claims without an appropriate verifier.
 - Open research mode stays **inconclusive** unless a deterministic check applies, because model agreement is not proof.
 - State dynamics and attack budgets are heuristics, not calibrated measurements. Distinct attack strings don't guarantee independent reasoning.
-- The code runner is a guard-rail, not a sandbox. SQLite records are not tamper-proof.
+- The desktop code runner provides limited safeguards. SQLite records are not tamper-proof.
 
 <details>
 <summary><b>Research notes: v0.2 runtime and v0.3 behavioral distillation</b></summary>

@@ -102,7 +102,7 @@ def check(engine, raw):
         text, status = source + result, "formally proven"
     elif engine in ("sympy", "networkx", "spectrum", "z3"):
         python = os.getenv("APPENDIX_B_MATH_PYTHON") or sys.executable
-        text = isolated([python, "-I", str(Path(__file__).resolve()), engine], raw)
+        text = isolated([python, "-I", "-X", "utf8", str(Path(__file__).resolve()), engine], raw)
         status = "executed"
     else:
         raise ValueError("Unknown math engine.")

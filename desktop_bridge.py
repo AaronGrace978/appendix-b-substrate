@@ -449,6 +449,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
         raise ValueError("messages must be a list of 1-400 turns")
     p = Provider(**req["provider"])
     clean = []
+    plain_history = []
     for m in messages:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") \
                 or not isinstance(m.get("content"), str) or not m["content"].strip():
@@ -457,11 +458,13 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             raise ValueError("message too long")
         if m.get("feedback"):
             continue  # generated from structured results below
-        content = MARKER.sub("", m["content"]).strip()
+        content = MARKER.sub("", m["content"]).strip() if m["role"] == "assistant" else m["content"]
         if m["role"] == "assistant" and m.get("executions"):
             clean += replay(p, m["executions"], content, req.get("code") and req.get("native_tools", True))
+            plain_history += replay(p, m["executions"], content, False)
         elif content:
             clean.append({"role": m["role"], "content": content})
+            plain_history.append(clean[-1])
     if not clean or clean[-1].get("role") != "user":
         raise ValueError("last message must be from the user")
     system = req.get("system") or ""
@@ -490,12 +493,12 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     def system_for(native_):
         if not tools:
             return base_system
-        prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=CODE_ROUNDS)
+        prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=rounds)
         return (prompt + "\n\n" + base_system).strip()
     start = time.monotonic()
     convo, turns, segments, texts, thoughts = list(clean), [], [], [], []
     fallback_note = ""
-    repaired = blocked = revised = False
+    repaired = blocked = revised = second_requested = False
     prior = req.get("_prior", [])
     if prior:
         segments.extend(prior)
@@ -524,27 +527,36 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             if native and exc.code in (400, 404, 422) and round_ == 0:
                 # Model or endpoint does not accept tools: fall back to fenced ```python run blocks.
                 native = False
+                convo = plain_history + (replay(p, prior, "", False) if prior else [])
                 fallback_note = "This model doesn't support tool calls; using code blocks instead."
                 text = p.stream(convo, system_for(False), on_delta or (lambda t: None), cancelled, on_thinking)
                 p.last_tool_calls = []
-            elif repaired:
+            elif repaired and not any(r["type"] == "run" for r in segments) and exc.code != 429:
                 blocked = True
                 segments.append(dict(type="notice", text="UNEXECUTED · Provider could not complete the correction."))
                 break
             else:
                 raise
         thoughts.append(getattr(p, "last_thinking", "") or "")
-        calls = [c for c in (getattr(p, "last_tool_calls", None) or []) if c.get("name") == TOOL_SPEC["name"]]
+        calls = [c for c in (getattr(p, "last_tool_calls", None) or [])
+                 if native and c.get("name") == TOOL_SPEC["name"]]
+        if cancelled():
+            calls = []
         if not text.strip() and not calls:
             break
         if text.strip():
-            texts.append(text)
-            segments.append({"type": "text", "text": text})
+            visible = MARKER.sub("\n[Model text · execution unconfirmed]\n", text)
+            texts.append(visible)
+            segments.append({"type": "text", "text": visible})
         fenced = find_runs(text) if tools and not calls and not cancelled() else []
         if not calls and not fenced:
-            suspect = missing_execution(text, req.get("protocol") and not any(s["type"] == "run" for s in segments))
+            has_run = any(s["type"] == "run" for s in segments)
+            suspect = bool(MARKER.search(text)) or (not has_run and missing_execution(text, req.get("protocol")))
+            if not tools and find_runs(text):
+                suspect = True
             if suspect and tools and remaining and not repaired and not cancelled():
                 repaired = True
+                segments.pop()  # discard the simulated execution draft
                 segments.append(dict(type="notice", text="No Python run received. Requesting one correction…"))
                 convo.extend([dict(role="assistant", content=MARKER.sub("", text).strip() or "Verification pending."),
                               dict(role="user", content="The app received no execution request. Call run_python now."
@@ -564,8 +576,19 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                         content="Independent refutation: " + failures[0]["detail"] +
                         ". Change methods and correct the answer. State any unresolved conflicts.")])
                     continue
+                if state0.skepticism >= .85 and has_run and not second_requested and tools and remaining:
+                    successful = {s["code"].strip() for s in segments if s.get("ok")}
+                    if len(successful) == 1 and not extract_checks(text):
+                        second_requested = True
+                        segments.append(dict(type="notice", text="Requesting a cross-check with a different method."))
+                        convo.extend([dict(role="assistant", content=text), dict(role="user",
+                            content="Use a different verification method in one more Python call. If unavailable, abstain.")])
+                        continue
             turns.append({"role": "assistant", "content": MARKER.sub("", text).strip() or "(unexecuted)"})
             break
+        if len(calls or fenced) > CODE_RUNS_PER_ROUND:
+            blocked = True
+            segments.append(dict(type="notice", text="UNEXECUTED · Requests over the per-round limit were skipped."))
         if remaining == 0:
             blocked = True
             segments.append({"type": "notice", "text": f"UNEXECUTED · Stopped after {rounds} rounds of code runs."})
@@ -614,9 +637,13 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             "provider": p.name, "model": p.model, "thinking": thinking, "segments": segments,
             "runs": sum(1 for s in segments if s["type"] == "run")}
     if not full.strip() and not cancelled():
+        base["ledger"] = ledger(messages[-1]["content"], "", [s for s in segments if s["type"] == "run"], [], True)
+        base["inconclusive"] = True
         # Reasoning arrived but no answer: report it rather than failing silently.
         return {**base, "text": "", "notice": EMPTY_HINT, "checks": [], "state": None, "cancelled": False, "turns": []}
     if turns and turns[-1]["role"] == "user":
+        blocked = True
+        base["incomplete"] = True
         # Answer never arrived after the last run (e.g. reasoning only): keep the history valid.
         turns.append({"role": "assistant", "content": "(no answer after the code results)"})
         segments.append({"type": "notice", "text": "The model returned no answer after the code results."})
@@ -624,6 +651,8 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     state = None
     runs = [s for s in segments if s["type"] == "run"]
     truncated = getattr(p, "stop_reason", "") in ("length", "max_tokens", "max_output_tokens")
+    if blocked or cancelled() or truncated:
+        base["recovered"] = False
     blocked |= truncated or bool(cancelled()) or bool(runs and not runs[-1]["ok"])
     evidence = ledger(messages[-1]["content"], full, runs, checks, blocked)
     if directory is not None and (checks or adaptive) and not cancelled():
@@ -725,7 +754,18 @@ def handle(req, directory, on_delta=None, cancelled=lambda: False, on_thinking=l
     if action == "models":
         return Provider(**req["provider"]).models()
     if action == "run":
-        return run(req, directory)
+        value = run(req, directory)
+        if req.get("project"):
+            result = value["result"]
+            rows = []
+            for c in result["candidates"]:
+                status = {"supported": "independently verified","refuted": "refuted"}.get(c["verdict"], "inconclusive")
+                rows.append(dict(id=claim_id(result["task"], c["claim"]), claim=c["claim"], status=status,
+                                 source="experiment", detail=" ".join(e["detail"] for e in c["evidence"])))
+            Projects(directory).save(req["project"], result["task"],
+                dict(model=value["model"], text=result["reason"], ledger=rows, usage=value["usage"],
+                     strategy="adaptive experiment" if value["adaptive"] else "fixed experiment"))
+        return value
     if action == "project":
         return Projects(directory).action(req)
     if action == "check":

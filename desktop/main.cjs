@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain} = require('electron');
+const {app, BrowserWindow, ipcMain, dialog} = require('electron');
 const {spawn, spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +11,7 @@ function pythonExecutable() {
 
 /* One long-lived Python substrate process, JSON lines with request ids.
    Requests run concurrently; chat replies stream as {id, delta} lines. */
-const ACTIONS = ['models', 'run', 'chat', 'state', 'ping'];
+const ACTIONS = ['models', 'run', 'chat', 'state', 'ping', 'project', 'check'];
 const pending = new Map();
 let child = null, buffer = '', nextId = 1;
 
@@ -78,14 +78,25 @@ app.whenReady().then(async () => {
   win.webContents.on('will-navigate', e => e.preventDefault());
   const trusted = e => e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
   ipcMain.handle('lab:request', (e, req, id) => { if (!trusted(e)) throw Error('Invalid sender'); return bridge(req, Number.isInteger(id) ? id : undefined); });
+  ipcMain.handle('lab:export', async (e, project, format) => {
+    if (!trusted(e) || !['md','json'].includes(format)) throw Error('Invalid export');
+    const out = await dialog.showSaveDialog(win, {defaultPath:'Appendix-B.' + format,
+      filters:[{name:'Research report',extensions:[format]}]});
+    if (out.canceled) return false;
+    const report = await bridge({action:'project', op:'export', project, format});
+    await fs.promises.writeFile(out.filePath, report, 'utf8');
+    return true;
+  });
   ipcMain.handle('lab:newId', e => { if (trusted(e)) return nextId++; });
   ipcMain.handle('lab:cancel', (e, id) => { if (!trusted(e)) return; if (Number.isInteger(id)) cancel(id); else for (const k of [...pending.keys()]) cancel(k); });
   await win.loadFile(path.join(__dirname, 'index.html'));
   if (process.argv.includes('--smoke-test')) {
-    const ui = await win.webContents.executeJavaScript("document.title.includes('Appendix B') && !!window.lab && !!document.getElementById('run')");
+    const ui = await win.webContents.executeJavaScript("document.title.includes('Appendix B') && !!window.lab && !!document.getElementById('run') && !!document.getElementById('compute').onclick");
     const py = spawnSync(pythonExecutable(), ['-c', 'import sqlite3, ssl; print("ready")'], {windowsHide: true, timeout: 10000, encoding: 'utf8'});
     let served = false;
-    try { served = await Promise.race([bridge({action: 'ping'}).then(v => v === 'pong'), new Promise(r => setTimeout(() => r(false), 20000))]); } catch { served = false; }
+    try { served = await Promise.race([Promise.all([bridge({action:'ping'}),bridge({action:'project',op:'list'}),
+      bridge({action:'check',engine:'python',input:'91 is prime'})])
+      .then(([v,projects,result]) => v === 'pong' && Array.isArray(projects) && result.checks[0].verdict === 'refuted'), new Promise(r => setTimeout(() => r(false), 20000))]); } catch { served = false; }
     app.exit(ui && py.status === 0 && py.stdout.trim() === 'ready' && served ? 0 : 1);
   }
 }).catch(err => { console.error(err); app.exit(1); });

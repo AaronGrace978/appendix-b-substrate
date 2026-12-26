@@ -32,7 +32,7 @@ tasks.register('sharedRuntime', Sync) {
 }
 tasks.register('workerAssets', Exec) {
     inputs.files 'bundle.cjs', 'worker.js', 'package-lock.json'
-    outputs.file 'build/generated/worker/runner.js'
+    outputs.dir 'build/generated/worker'
     commandLine 'node', 'bundle.cjs'
 }
 tasks.configureEach { task ->

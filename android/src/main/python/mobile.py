@@ -29,8 +29,6 @@ def invoke(root, payload, host):
 
     # A single background executor serializes all calls.
     bridge.run_code = run
-    if req["action"] == "runner_test":
-        return json.dumps(run("from fractions import Fraction\nprint(Fraction(6, 7) * 49)"))
     value = bridge.handle(req, directory, on_delta=lambda s: host.delta(s),
                           cancelled=lambda: host.stopped(), on_tool=lambda r: host.ran(r["ok"]))
     if isinstance(value, dict):

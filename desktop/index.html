@@ -7,7 +7,7 @@
 <style>
 :root{
   --bg:#080b10;--panel:#0e131a;--panel2:#121923;--line:#1d2733;--line2:#2a3746;
-  --ink:#e6edf5;--dim:#8a99ab;--faint:#56657a;
+  --ink:#e6edf5;--dim:#8a99ab;--faint:#8798ac;
   --teal:#5eead4;--amber:#f5b45a;--green:#7ee787;--violet:#b4a6ff;--red:#ff7b72;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,"SFMono-Regular",Menlo,monospace;
   --sans:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
@@ -203,15 +203,43 @@ details pre{font:11.5px var(--mono);white-space:pre-wrap;color:var(--dim);max-he
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#1d2733;border-radius:6px;border:2px solid var(--bg)}::-webkit-scrollbar-track{background:transparent}
 @media (max-width:1100px){body{grid-template-columns:216px minmax(0,1fr)}.status{display:none}.thread,.composer{padding-left:20px;padding-right:20px}}
 [hidden]{display:none!important}
+#evidenceView{grid-template-columns:minmax(260px, 32%) minmax(0,1fr)}
+#ledger .result{overflow-wrap:anywhere;padding:16px}
+#ledger h3{color:var(--teal)}
+.entry{padding:10px 0;border-top:1px solid var(--line);margin-top:9px}
+.entry small{font:600 11px var(--mono);color:var(--amber);letter-spacing:.06em}
+.entry small.good{color:var(--teal)}.entry small.bad{color:var(--red)}.entry small.ran{color:var(--violet)}
+.entry p{white-space:pre-wrap;color:var(--dim);margin:4px 0;font-size:13px}
+.projects{display:grid;gap:9px;min-width:0}
+.projects select{max-width:100%;min-width:0}
+.projects .secondary{padding:6px 2px;font-size:12px}
+.projects .secondary:hover,.secondary:focus-visible{border-color:var(--teal)}
+dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:16px;width:360px;padding:24px}
+dialog::backdrop{background:#03070ecc}
+dialog h3{margin:0 0 10px}
+dialog .row{margin-top:14px}
+aside{gap:18px} .credit{padding-bottom:10px}
+#ledger{min-width:0}#engineNote{min-height:35px}
+#ledger .run{margin-top:10px} .run .ghost{margin-left:auto}
+#ledger .result>strong{white-space:pre-wrap}
+#projectActions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 </style>
 </head>
 <body>
 <aside>
-  <div class="brand"><div class="glyph">B</div><div><b>APPENDIX B</b><small>Cognitive Research Lab · v0.8.0</small></div></div>
+  <div class="brand"><div class="glyph">B</div><div><b>APPENDIX B</b><small>Cognitive Research Lab · v1.0.0</small></div></div>
   <nav role="tablist">
     <button role="tab" id="tabChat" aria-selected="true" data-view="chatView"><i></i>Chat</button>
+    <button role="tab" id="tabEvidence" aria-selected="false" data-view="evidenceView"><i></i>Evidence</button>
     <button role="tab" id="tabLab" aria-selected="false" data-view="labView"><i></i>Experiment</button>
   </nav>
+  <div class="projects">
+    <label class="f"><span>Project</span><select id="projects"><option value="">Unsaved chat</option></select></label>
+    <div class="row"><button class="secondary" id="newProject">＋ New</button><button class="secondary" id="fork" disabled>Branch</button></div>
+    <div id="projectActions" hidden>
+      <button class="secondary" id="md">Save .md</button><button class="secondary" id="json">Save .json</button>
+    </div>
+  </div>
   <div>
     <div class="label" style="margin-bottom:10px">Protocol</div>
     <div class="pipeline" id="pipeline">
@@ -260,6 +288,7 @@ details pre{font:11.5px var(--mono);white-space:pre-wrap;color:var(--dim);max-he
         <div class="tools">
           <label class="toggle" title="Wrap replies in the Appendix B protocol"><input type="checkbox" id="protocol">Protocol</label>
           <label class="toggle" title="Let the model run Python to compute and verify (restricted: no network, no access to your files, 15 s limit)"><input type="checkbox" id="codeTool">Code</label>
+          <label class="toggle" title="Use substrate state to choose strategies and revisit failed checks"><input type="checkbox" id="adaptive">Adaptive</label>
           <button class="ghost" id="clear" type="button">Clear</button>
           <button class="send" id="send" type="button">Send <span class="mono" style="opacity:.6">↵</span></button>
         </div>
@@ -268,6 +297,26 @@ details pre{font:11.5px var(--mono);white-space:pre-wrap;color:var(--dim);max-he
     </div>
   </section>
 
+  <section class="view" id="evidenceView">
+    <div class="controls">
+      <h3>Check a claim</h3>
+      <label class="f"><span>Engine</span><select id="engine">
+        <option value="python">Python · local claims</option>
+        <option value="sympy">SymPy · factor polynomial</option>
+        <option value="spectrum">NumPy / SciPy · eigenvalues</option>
+        <option value="networkx">NetworkX · graph properties</option>
+        <option value="z3">Z3 · integer solutions</option>
+        <option value="lean">Lean 4 · natural numbers</option>
+      </select></label>
+      <div class="muted" id="engineNote"></div>
+      <label class="f"><span>Input</span><textarea id="mathInput"></textarea></label>
+      <button class="primary" id="compute">Check locally</button>
+      <div class="muted" id="engineInfo">Windows includes the Python math engines. Lean 4 requires a separate installation. See the desktop guide.</div>
+      <div class="card">An exit code records execution. Only the specific claims checked by an independent verifier receive its verdict.</div>
+      <button class="secondary" id="deleteProject" hidden>Delete local project</button>
+    </div>
+    <div class="out" id="ledger"></div>
+  </section>
   <section class="view" id="labView">
     <div class="controls">
       <h3>Experiment</h3>
@@ -291,6 +340,12 @@ details pre{font:11.5px var(--mono);white-space:pre-wrap;color:var(--dim);max-he
     <div class="out" id="results"><div class="muted">Results appear here. Letter mode is checked by Python; open research stays inconclusive because model agreement is not proof.</div></div>
   </section>
 </div>
+<dialog id="projectDialog"><form method="dialog">
+  <h3 id="projectTitle">Create project</h3>
+  <label class="f"><span>Name</span><input id="projectName" required maxlength="80"></label>
+  <p class="muted">Messages and runs are saved locally. This project’s context will go to the model you select. Your API key stays in memory.</p>
+  <div class="row"><button class="secondary" value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok">Create</button></div>
+</form></dialog>
 <script src="renderer.js"></script>
 </body>
 </html>

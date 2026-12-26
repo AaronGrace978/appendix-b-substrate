@@ -63,7 +63,7 @@ def ledger(task, text, runs, checks, blocked):
     for claim in claims[:16]:
         if not any(r["claim"] == claim.strip() for r in rows):
             add(claim.strip()[:1200], "proposed", "No matching independent check.", "model")
-    if blocked or not checks or any(c["verdict"] != "supported" for c in checks):
+    if blocked or not checks or any(r["status"] in ("proposed", "refuted", "inconclusive") for r in rows):
         add(task[:1000], "inconclusive", "No overall conclusion certified. Review the individual checks.", "controller")
     return rows
 
@@ -205,6 +205,6 @@ def project_chat(req, directory, call, on_tool):
             messages.pop(0)
     messages.append(dict(role="user", content=prompt))
     r = call({**req, "messages": messages, "_prior": prior}, checkpoint)
-    status = "paused" if r["cancelled"] or r.get("truncated") or not r["text"] else "complete"
+    status = "paused" if r["cancelled"] or r.get("incomplete") or r.get("truncated") or not r["text"] else "complete"
     store.save(pid, prompt, r, status, seq)
     return r
