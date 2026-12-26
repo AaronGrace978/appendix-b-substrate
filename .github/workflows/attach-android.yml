@@ -1,0 +1,54 @@
+name: Verify signed Android distribution
+on:
+  push:
+    branches: [staging/phone-v1.0.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APK: Appendix-B-v1.0.0-android.apk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Android-unsigned
+          run-id: 51888417165
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Reconstruct the locally signed build and verify its signature
+        working-directory: dist
+        run: |
+          set -eu
+          echo 'aa4b2f7048170edc7c98a34aef4f83fa355aceb99778ccd8b5384eae11fb6fc9  AppendixB-release-unsigned.apk' | sha256sum -c -
+          mv AppendixB-release-unsigned.apk "$APK"
+          (cd "$RUNNER_TEMP" && mkdir phone && cd phone && cp "$GITHUB_WORKSPACE/dist/$APK" . && git apply -p2 "$GITHUB_WORKSPACE/signed.patch" && cp "$APK" "$GITHUB_WORKSPACE/dist/")
+          sha256sum -c ../SHA256SUMS-Android.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee cert.txt
+          grep -q 'e893e3790de6f25783ffb8e2406c49b349f32d804bd28d7fc3d247a83938625d' cert.txt
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash verify-phone.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-Android-launch
+          path: phone*.png
+      - name: Attach APK and checksum to the 1.0.0 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view v1.0.0 --json isDraft,targetCommitish --jq '.isDraft and .targetCommitish=="release/research-lab-1.0"')" = true
+          gh release upload v1.0.0 "dist/$APK" SHA256SUMS-Android.txt
