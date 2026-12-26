@@ -23,7 +23,9 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ## Release 1.0 · Windows and Android
 
-Download the [Windows x64 installer or signed Android APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.0). Check the matching SHA-256 file before installation. The Windows installer is unsigned. The [Android guide](android/README.md) covers supported phones, installation and local builds.
+Version 1.0.1 preserves mathematical Unicode across Windows pipe encodings and handles malformed provider text in saved conversations on both platforms.
+
+Download the [Windows x64 installer or signed Android APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.1). Check the matching SHA-256 file before installation. The Windows installer is unsigned. The [Android guide](android/README.md) covers supported phones, installation and local builds.
 
 ### A research session
 
