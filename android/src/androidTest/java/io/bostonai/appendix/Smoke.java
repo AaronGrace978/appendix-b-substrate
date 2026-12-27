@@ -44,6 +44,9 @@ public class Smoke extends Instrumentation {
             waitFor("INDEPENDENTLY VERIFIED",false);
             JSONObject run=new JSONObject(screen.executePython("from fractions import Fraction\nprint(Fraction(6,7)*49)"));
             if(!run.optBoolean("ok")||!"42".equals(run.optString("stdout").trim()))throw new Exception(run.toString());
+            JSONObject slow=new JSONObject(screen.executePython("print('checkpoint')\nwhile True: pass"));
+            if(slow.optBoolean("ok")||!slow.optBoolean("timed_out")||
+                !"checkpoint".equals(slow.optString("stdout").trim()))throw new Exception(slow.toString());
             waitFor("Projects",true);
             waitFor("Project library",false);
             data.putString("result","APPENDIX_OK");

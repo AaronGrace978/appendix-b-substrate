@@ -6,16 +6,27 @@ self.fetch = async url => {
   return new Response(bytes,{headers:{'content-type':file.endsWith('.wasm')?'application/wasm':'application/octet-stream'}});
 };
 onmessage = async ({data}) => {
-  let stdout = '', stderr = '', ok = false;
+  // Ship complete output lines to the shell while Python is running.
+  // A terminated worker cannot deliver a final buffer.
+  const left = {stdout: 20000, stderr: 20000};
+  function line(stream, s) {
+    if (!left[stream]) return;
+    const text = (s + '\n').slice(0, left[stream]);
+    left[stream] -= text.length;
+    postMessage({stream, text});
+  }
   try {
     const py = await loadPyodide({
       indexURL: new URL('.', self.location.href).href,
-      stdout: s => { if (stdout.length < 20000) stdout += s.slice(0, 20000) + '\n'; },
-      stderr: s => { if (stderr.length < 20000) stderr += s.slice(0, 20000) + '\n'; }
+      stdout: s => line('stdout', s),
+      stderr: s => line('stderr', s)
     });
+    py.runPython("import sys\nsys.stdout.reconfigure(line_buffering=True)\nsys.stderr.reconfigure(line_buffering=True)");
     py.globals.set('_source', data);
     py.runPython("exec(compile(_source, 'snippet.py', 'exec'), {'__name__':'__main__'})");
-    ok = true;
-  } catch (e) { stderr += String(e); }
-  postMessage({ok, stdout:stdout.slice(0,20000), stderr:stderr.slice(0,20000)});
+    postMessage({ok:true});
+  } catch (e) {
+    line('stderr', String(e));
+    postMessage({ok:false});
+  }
 };

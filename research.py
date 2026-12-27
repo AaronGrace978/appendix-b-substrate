@@ -128,6 +128,14 @@ class Projects:
                                   result=json.loads(r["payload"])) for r in rows]
             if op == "export":
                 return markdown(info) if req.get("format") == "md" else json.dumps(info, indent=2, ensure_ascii=False)
+            # Earlier builds saved an exhausted tool request as complete. Offer
+            # the existing resume action without changing stored evidence on open.
+            for item in info["items"]:
+                segments = item["result"].get("segments", [])
+                if (segments and segments[-1].get("type") == "notice" and
+                        segments[-1].get("text", "").startswith("UNEXECUTED · Stopped after ") and
+                        any(s.get("type") == "run" for s in segments)):
+                    item["status"] = "paused"
             return info
 
     @staticmethod

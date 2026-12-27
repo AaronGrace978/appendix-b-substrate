@@ -37,7 +37,10 @@ class RunnerTests(unittest.TestCase):
                 self.assertRegex(r["stderr"], "PermissionError|ModuleNotFoundError")
 
     def test_timeout_and_local_files(self):
-        self.assertTrue(run_code("while True: pass", timeout=1)["timed_out"])
+        slow = run_code("print('checkpoint')\nwhile True: pass", timeout=1)
+        self.assertTrue(slow["timed_out"])
+        self.assertFalse(slow["ok"])
+        self.assertEqual(slow["stdout"].strip(), "checkpoint")
         r = run_code("open('a.txt','w').write('hi'); print(open('a.txt').read())", timeout=5)
         self.assertEqual(r["stdout"].strip(), "hi")
 

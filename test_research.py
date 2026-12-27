@@ -79,6 +79,50 @@ class ResearchTests(unittest.TestCase):
         self.assertFalse(r["revised"])
         self.assertNotIn("UNEXECUTED", str(r["segments"]))
         self.assertEqual([c["verdict"] for c in r["checks"]], ["supported"])
+        self.assertNotIn("tools", calls[-1])
+        self.assertIn("No Python rounds remain", calls[-1]["messages"][0]["content"])
+
+    def test_timeout_keeps_partial_progress_and_allows_explicit_resume(self):
+        partial = dict(code="print(88)", stdout="88\n", stderr="", ok=False, exit=None,
+                       timed_out=True, seconds=15)
+        with patch("desktop_bridge.run_code", return_value=partial) as run:
+            r, calls = self.ask(reply(run="print(88)"), reply(run="print(88)"),
+                                reply("The table is incomplete."), project=self.pid, rounds=2, adaptive=True)
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("Python rounds remaining: 1", calls[1]["messages"][0]["content"])
+        self.assertIn("cheaper method", calls[1]["messages"][0]["content"])
+        self.assertNotIn("tools", calls[2])
+        self.assertIn("partial output only", str(calls[2]))
+        self.assertTrue(r["inconclusive"] and r["incomplete"])
+        self.assertEqual(self.store.action(dict(op="open", project=self.pid))["items"][0]["status"], "paused")
+        with patch("desktop_bridge.run_code") as rerun:
+            _, calls = self.ask(reply("Insufficient evidence."), project=self.pid, resume=True)
+            rerun.assert_not_called()
+        self.assertIn("88", str(calls[0]))
+        self.assertIn("tools", calls[0])
+
+    def test_fenced_final_turn_and_legacy_resume(self):
+        block = "```python run\nprint(42)\n```"
+        r, calls = self.ask(reply(block), reply(block), native_tools=False, rounds=1)
+        self.assertEqual(r["runs"], 1)
+        self.assertIn("No Python rounds remain", calls[-1]["messages"][0]["content"])
+        self.assertNotIn("To run code", calls[-1]["messages"][0]["content"])
+        self.assertTrue(r["incomplete"] and r["inconclusive"])
+        self.store.save(self.pid, self.req["messages"][0]["content"], r, "complete")
+        record = self.store.action(dict(op="open", project=self.pid))["items"][0]
+        self.assertEqual(record["status"], "paused")
+        with patch("desktop_bridge.run_code") as run:
+            _, calls = self.ask(reply("6 * 7 = 42"), project=self.pid, resume=True)
+            run.assert_not_called()
+        self.assertIn("42", str(calls[0]))
+
+    def test_tool_only_reply_preserves_history_at_cap(self):
+        r, calls = self.ask(reply(run="print(42)"), reply(run="print(99)"), rounds=1)
+        self.assertTrue(r["incomplete"] and r["inconclusive"])
+        self.assertNotIn("tools", calls[-1])
+        self.assertEqual(r["runs"], 1)
+        self.assertEqual(r["turns"][0]["executions"][0]["stdout"].strip(), "42")
+        self.assertIn("No final answer", r["text"])
 
     def test_policy(self):
         self.assertEqual(instruction(Dynamics(strain=.6), [])[0], Strategy.REDUCE)
