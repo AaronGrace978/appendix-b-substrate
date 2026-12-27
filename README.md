@@ -21,17 +21,17 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
-## Release 1.0 · Windows and Android
+## Release 1.0.3 · Windows and Android
 
-The 1.0.2 branch builds check thousands separators and multi-digit superscripts in equations such as `168 × 8 = 1,344` and `4,096 × 2,048 = 2²³`. Saved evidence keeps its original verdict. To check an older calculation again, paste the equation into Evidence on Windows or Lab on Android.
+Appendix B checks thousands separators and multi-digit superscripts in equations such as `168 × 8 = 1,344` and `4,096 × 2,048 = 2²³`. Saved evidence keeps its original verdict. To check an older calculation again, paste the equation into Evidence on Windows or Lab on Android.
 
 The runner keeps printed progress when a run times out. Partial output stays inconclusive. After the last Python round the model receives a text-only request to summarize the available evidence. In a saved project, use **Resume from checkpoint** to continue a timed-out final run or a turn stopped at the round limit. In desktop scratch chat, **Draft follow-up from results** fills in a prompt for you to review and send. A continuation can incur additional provider charges.
 
-Published version 1.0.1 preserves mathematical Unicode across Windows pipe encodings and handles malformed provider text in saved conversations on both platforms.
+Appendix B preserves mathematical Unicode across Windows pipe encodings and handles malformed provider text in saved conversations on both platforms.
 
 Run [the Conway example](examples/conway.py) with `python examples/conway.py`. It uses a finite prefix check to discover 92 recurring look-and-say elements from seed 1 and derive the growth polynomial in one bounded Python run. Add `--export` from a terminal to write the element table, matrix, polynomial and exact bounds to the current folder.
 
-Download the [Windows x64 installer or signed Android APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.1). Check the matching SHA-256 file before installation. The Windows installer is unsigned. The [Android guide](android/README.md) covers supported phones, installation and local builds.
+Download the [Windows x64 installer or signed Android APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3). Check the matching SHA-256 file before installation. The Windows installer is unsigned. The [Android guide](android/README.md) covers supported phones, installation and local builds.
 
 ### A research session
 
