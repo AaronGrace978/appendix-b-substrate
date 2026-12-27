@@ -16,6 +16,17 @@ def run(name):
 class ExampleTests(unittest.TestCase):
     """The README examples must keep producing the output the README shows."""
 
+    def test_conway_in_one_bounded_run(self):
+        from code_runner import run_code
+        result = run_code((HERE / "examples" / "conway.py").read_text(encoding="ascii"))
+        self.assertTrue(result["ok"], result["stderr"])
+        out = result["stdout"]
+        self.assertTrue(out.isascii())
+        self.assertIn("Closed recurring set: 92 atomic words", out)
+        self.assertIn("SCC sizes: 91 1 growth period: 1", out)
+        self.assertIn("1.303577269034296391", out)
+        self.assertIn("All checks passed.", out)
+
     def test_quickstart(self):
         out = run("substrate_quickstart.py")
         self.assertIn("10011 refuted - 10011 takes 210 steps", out)

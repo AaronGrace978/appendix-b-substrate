@@ -484,8 +484,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     if not isinstance(system, str) or len(system) > 20000:
         raise ValueError("system prompt must be text under 20000 characters")
     if req.get("protocol"):
-        extra = ("\n" + PROTOCOL_WITH_CODE) if req.get("code") else ""
-        system = (SUBSTRATE_PROMPT + extra + "\n\n" + system).strip()
+        system = (SUBSTRATE_PROMPT + "\n\n" + system).strip()
     system = (FORMAT_PROMPT + "\n\n" + system).strip()
     tools = bool(req.get("code"))
     native = tools and req.get("native_tools", True)
@@ -506,12 +505,24 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     def system_for(native_):
         if not tools:
             return base_system
+        if not remaining:
+            return ("No Python rounds remain. Give your final answer now using the recorded evidence. "
+                    "Do not request tools or code runs. Identify any unfinished checks as inconclusive.\n\n"
+                    + base_system)
         prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=rounds)
+        if req.get("protocol"):
+            prompt += "\n" + PROTOCOL_WITH_CODE
+        prompt += (f"\nPython rounds remaining: {remaining}. Each run starts fresh and has 15 seconds. "
+                   "Print intermediate results as you go. Prefer bounded checks and compact states "
+                   "over expanding large sequences. Complete the essential checks first.")
+        if any(s.get("timed_out") for s in segments):
+            prompt += ("\nA previous run timed out. Use a cheaper method for the unfinished work. "
+                       "Do not repeat the same slow computation.")
         return (prompt + "\n\n" + base_system).strip()
     start = time.monotonic()
     convo, turns, segments, texts, thoughts = list(clean), [], [], [], []
     fallback_note = ""
-    repaired = blocked = revised = second_requested = False
+    repaired = blocked = revised = second_requested = limit_hit = False
     prior = req.get("_prior", [])
     if prior:
         segments.extend(prior)
@@ -535,7 +546,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                 p.last_tool_calls = []
             else:
                 text = p.stream(convo, system_for(native), on_delta or (lambda t: None), cancelled, on_thinking,
-                                tools=native)
+                                tools=native and remaining > 0)
         except ProviderError as exc:
             if native and exc.code in (400, 404, 422) and round_ == 0:
                 # Model or endpoint does not accept tools: fall back to fenced ```python run blocks.
@@ -603,7 +614,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             blocked = True
             segments.append(dict(type="notice", text="UNEXECUTED · Requests over the per-round limit were skipped."))
         if remaining == 0:
-            blocked = True
+            blocked = limit_hit = True
             segments.append({"type": "notice", "text": f"UNEXECUTED · Stopped after {rounds} rounds of code runs."})
             turns.append({"role": "assistant", "content": text or "(stopped before answering)"})
             break
@@ -627,7 +638,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             turns.append({"role": "assistant", "content": text or "(stopped)"})
             break
         feedback = result_message(results)
-        if adaptive and any(not r["ok"] for r in results):
+        if adaptive and remaining and any(not r["ok"] for r in results):
             guidance = "A check failed. Simplify the failing case and change methods before retrying."
             strategy = Strategy.REDUCE
             base_system += "\n" + guidance
@@ -653,6 +664,15 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             "revised": revised, "seconds": time.monotonic() - start,
             "provider": p.name, "model": p.model, "thinking": thinking, "segments": segments,
             "runs": sum(1 for s in segments if s["type"] == "run")}
+    if not full.strip() and base["runs"] and not cancelled():
+        # A tools-only reply can end without any prose. Keep its run cards and
+        # structured history available for a user-initiated continuation.
+        blocked = True
+        base["incomplete"] = True
+        full = "Python results recorded. No final answer received."
+        segments.append(dict(type="notice", text=full))
+        if turns and turns[-1]["role"] == "user":
+            turns.append(dict(role="assistant", content=full))
     if not full.strip() and not cancelled():
         base["ledger"] = ledger(messages[-1]["content"], "", [s for s in segments if s["type"] == "run"], [], True)
         base["inconclusive"] = True
@@ -667,6 +687,10 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     checks = extract_checks(full) if req.get("verify", True) else []
     state = None
     runs = [s for s in segments if s["type"] == "run"]
+    if limit_hit or (len(runs) > len(prior) and runs[-1].get("timed_out")):
+        # An explicit project resume gets a fresh budget and replays the recorded
+        # executions. Never start another paid turn automatically.
+        base["incomplete"] = True
     truncated = getattr(p, "stop_reason", "") in ("length", "max_tokens", "max_output_tokens")
     if blocked or cancelled() or truncated:
         base["recovered"] = False

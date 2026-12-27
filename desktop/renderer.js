@@ -265,7 +265,7 @@ function runCard(r, pending = false) {
   const h = el('div', 'run-h', null, card);
   el('span', 'tag', 'PYTHON', h);
   el('span', '', pending ? 'running…' : 'ran in ' + r.seconds + 's', h);
-  el('span', 'st', pending ? '●' : r.timed_out ? 'timed out' : r.ok ? '✓ exit 0' : '✗ exit ' + r.exit, h);
+  el('span', 'st', pending ? '●' : r.timed_out ? (r.stdout ? 'timed out · partial output' : 'timed out') : r.ok ? '✓ exit 0' : '✗ exit ' + r.exit, h);
   const d = el('details', '', null, card); el('summary', '', 'code', d);
   el('pre', '', (r.code || '').replace(/\n$/, ''), d);
   if (!pending) {
@@ -280,6 +280,17 @@ function runCard(r, pending = false) {
   return card;
 }
 
+function offerContinuation(col, r) {
+  if (!r.incomplete || !r.runs || projectId) return;
+  const button = el('button','secondary','Draft follow-up from results',col);
+  button.onclick = () => {
+    if (chatId || projectId) return;
+    if ($('prompt').value.trim()) return status('Save or send your draft first.', 'err');
+    $('prompt').value = 'Continue from the recorded Python results. Focus on unfinished checks. Use a cheaper method for any computation that timed out.';
+    grow();
+    $('prompt').focus();
+  };
+}
 async function send(resume = false) {
   if(switching) return;
   if (chatId) { cancelled = true; window.lab.cancel(chatId); return; }
@@ -362,7 +373,7 @@ async function send(resume = false) {
     row.querySelector('.who .meta').textContent = r.model + ' · ' + r.seconds.toFixed(1) + 's' + (tokens != null ? ' · ' + tokens + ' tok' : '') + (r.runs ? ' · ' + r.runs + ' code run' + (r.runs > 1 ? 's' : '') : '') + (r.cancelled ? ' · stopped' : '') + (r.truncated ? ' · cut off at output limit' : '');
     renderChecks(r.checks, col);
     el('p','muted', r.strategy.replaceAll("_"," ") + ' · ' + (r.inconclusive ? 'Inconclusive' : 'Individual checks only') + ' · See Evidence',col);
-    if (!projectId) { journal.push({question:text,result:r,status:'complete'}); drawLedger(); }
+    if (!projectId) { journal.push({question:text,result:r,status:'complete'}); drawLedger(); offerContinuation(col,r); }
     if (stick) toBottom();
     if (r.state) gauges(r.state, r.model);
     $('usage').textContent = history.filter(t => t.role === 'user' && !t.content.startsWith('Results from running your code')).length + ' turns' + (r.checks && r.checks.length ? ' · ' + r.checks.length + ' claims checked' : '');
@@ -498,6 +509,7 @@ function renderJournal(){
       else if (proseOf(s.text)) renderBody(proseOf(s.text),el('div','body',null,col),seen);
     }
     renderChecks(r.checks,col);
+    offerContinuation(col,r);
     if (item.status==='paused'){
       const b=el('button','secondary','Resume from checkpoint',col);
       b.onclick=()=>{ if(chatId)return; $('prompt').value=item.question;send(true); };

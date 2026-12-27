@@ -317,7 +317,8 @@ public class LabActivity extends Activity {
                     JSONObject s=segments.optJSONObject(j);
                     if(s.optString("type").equals("run")){
                         boolean ok=s.optBoolean("ok");
-                        button(c,ok?"✓ Python executed  ·  inspect":"! Python failed  ·  inspect",ok?MINT:RED,
+                        button(c,s.optBoolean("timed_out")?"! Python timed out  ·  inspect partial output":
+                            ok?"✓ Python executed  ·  inspect":"! Python failed  ·  inspect",ok?MINT:RED,
                             ()->inspect(s));
                     } else text(c,s.optString("text"),15,s.optString("type").equals("notice")?AMBER:INK,false).setTextIsSelectable(true);
                 }

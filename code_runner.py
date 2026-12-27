@@ -129,7 +129,8 @@ def run_code(code: str, timeout: float = TIMEOUT, python: str | None = None) -> 
         env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "WINDIR")}
         env.update({"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "NO_PROXY": "*"})
         try:
-            proc = subprocess.run([python or sys.executable, "-I", "-S", "guard.py"], cwd=work, env=env,
+            # Preserve printed checkpoints if the process is killed at the time limit.
+            proc = subprocess.run([python or sys.executable, "-I", "-S", "-u", "guard.py"], cwd=work, env=env,
                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
                                   creationflags=flags)
             out, err, code_ = proc.stdout, proc.stderr, proc.returncode
@@ -146,12 +147,11 @@ def result_message(results: list[dict]) -> str:
     """Format run results as the next user turn for the model."""
     parts = []
     for i, r in enumerate(results, 1):
-        status = "timed out" if r["timed_out"] else ("ok" if r["ok"] else f"exit code {r['exit']}")
+        status = "timed out, partial output only" if r["timed_out"] else ("ok" if r["ok"] else f"exit code {r['exit']}")
         body = f"[code run {i}: {status}, {r['seconds']} s]\nstdout:\n```\n{r['stdout'] or '(empty)'}\n```"
         if r["stderr"].strip():
             body += f"\nstderr:\n```\n{r['stderr']}\n```"
         parts.append(body)
     return ("Results from running your code (computed by the app, not written by the user):\n\n"
             + "\n\n".join(parts)
-            + "\n\nContinue from where you stopped; do not repeat sections you already wrote. "
-              "Use these results, run more code only if you need it, and finish with your final answer.")
+            + "\n\nUse only completed checks as evidence. A timeout leaves later steps unverified.")
