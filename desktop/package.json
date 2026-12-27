@@ -1,6 +1,10 @@
 {
   "name": "appendix-b-desktop-lab",
-  "version": "1.0.3",
+  "version": "1.1.0",
+  "productName": "Appendix B",
+  "description": "Computational research and independent verification",
+  "author": "Aaron Grace · BostonAI.io",
+  "license": "AGPL-3.0-only",
   "private": true,
   "main": "main.cjs",
   "scripts": {

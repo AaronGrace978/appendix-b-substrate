@@ -12,6 +12,15 @@ const store = {
 for (const [value,label] of PROVIDERS) { $('provider').add(new Option(label,value)); $('reviewProvider').add(new Option(label,value)); }
 $('reviewProvider').add(new Option('No reviewer',''),0); $('reviewProvider').value='';
 $('provider').value = store.get('provider') || 'openai';
+$('about').onclick = () => window.lab.about();
+$('fallbackModel').value = store.get('fallbackModel') || '';
+$('fallbackModel').onchange = () => store.set('fallbackModel', $('fallbackModel').value.trim());
+$('useFallback').onchange = () => {
+  const on = $('useFallback').checked;
+  $('fallbackModel').disabled = !on;
+  $('fallbackSummary').textContent = 'Local fallback · ' + (on ? 'on' : 'off');
+  if (on) $('fallbackModel').focus();
+};
 
 /* ── status ───────────────────────────── */
 function status(text, state='') { $('status').textContent = text; $('status').title = text; $('dot').className = 'dot ' + state; }
@@ -297,6 +306,12 @@ async function send(resume = false) {
   const text = $('prompt').value.trim();
   if (!text) return;
   const p = config();
+  const fallbackModel = $('useFallback').checked && p.name !== 'ollama-local' ? $('fallbackModel').value.trim() : null;
+  if (fallbackModel === '') {
+    $('fallbackSettings').open = true;
+    $('fallbackModel').focus();
+    return status('Enter a local fallback model or switch fallback off.', 'err');
+  }
   if (!p.model) { status('Choose a model first — refresh the list or pick Custom model ID.', 'err'); $('modelSelect').focus(); return; }
   for (const old of document.querySelectorAll('#thread .msg.error')) old.remove();
   history.push({role:'user', content:text});
@@ -344,7 +359,9 @@ async function send(resume = false) {
     if (stick) $('log').scrollTop = $('log').scrollHeight; else $('jump').hidden = false;
   });
   try {
-    const r = await window.lab.request({action:'chat', stream:true, provider:p, messages:projectId ? [history.at(-1)] : history, project:projectId, resume:resume===true, adaptive:$('adaptive').checked, protocol:$('protocol').checked, code:useCode}, id);
+    const r = await window.lab.request({action:'chat', stream:true, provider:p, fallback_model:fallbackModel,
+      messages:projectId ? [history.at(-1)] : history, project:projectId, resume:resume===true,
+      adaptive:$('adaptive').checked, protocol:$('protocol').checked, code:useCode}, id);
     if (thinkBox) { thinkBox.classList.add('done'); thinkBox.querySelector('.lbl').textContent = 'Reasoning · ' + (r.thinking || thought).length.toLocaleString() + ' chars'; if (r.text) thinkBox.open = false; }
     const reply = r.text || streamed;
     if (!reply.trim() && (r.thinking || thought)) {
@@ -377,7 +394,7 @@ async function send(resume = false) {
     if (stick) toBottom();
     if (r.state) gauges(r.state, r.model);
     $('usage').textContent = history.filter(t => t.role === 'user' && !t.content.startsWith('Results from running your code')).length + ' turns' + (r.checks && r.checks.length ? ' · ' + r.checks.length + ' claims checked' : '');
-    status(labelOf(p.name) + ' · ' + p.model, 'ok');
+    status(labelOf(r.provider) + ' · ' + r.model, 'ok');
     const phases = ['decompose','attack','verify','conclude'].filter(ph => new RegExp('\\b' + ph, 'i').test(reply));
     const ran = r.runs || r.checks?.length;
     if ($('protocol').checked || phases.length >= 3)
@@ -479,7 +496,17 @@ let switching = false;
 function drawLedger() {
   const list = $('ledger'); list.replaceChildren();
   el('h3','', 'Evidence ledger',list);
-  if (!journal.length) el('div','muted','Check a claim here or ask a question in Chat. Your evidence will appear here.',list);
+  if (!journal.length) {
+    const start = el('div','card',null,list);
+    el('strong','','Is n² + n + 41 always prime?',start);
+    el('div','muted','Try two independent methods on the integers from 0 to 100. This check runs offline.',start);
+    el('button','secondary','Load example',start).onclick = () => {
+      $('engine').value = 'property';
+      $('engine').onchange();
+      controls.scrollTop = 0;
+      $('mathInput').focus();
+    };
+  }
   for (const item of journal.slice().reverse()) {
     const r = item.result, card = el('div','result',null,list);
     el('strong','',item.question,card);
@@ -488,9 +515,45 @@ function drawLedger() {
       const entry = el('div','entry',null,card);
       const kind = {'independently verified':'good','formally proven':'good',refuted:'bad',executed:'ran'}[row.status] || '';
       el('small',kind,row.status.toUpperCase()+' · '+row.source,entry).title = row.id;
-      el('div','',row.claim,entry); el('p','',row.detail,entry);
+      if (!r.report || row.claim !== item.question) el('div','',row.claim,entry);
+      el('p','',r.report?.counterexample ? row.detail.split('\n')[0] : row.detail,entry);
+      const first = r.report?.counterexample;
+      if (first) {
+        const box = el('div','witness',null,entry);
+        el('span','label','First counterexample',box);
+        const values = 'value' in first ? 'value = '+first.value : 'left = '+first.left+'   ·   right = '+first.right;
+        el('b','','n = '+first.n+'   ·   '+values,box);
+      }
     }
     for (const run of (r.segments || []).filter(s => s.type === 'run')) card.append(runCard(run));
+    if (r.report) {
+      const {report, comparison} = r;
+      const {check, evidence} = report;
+      const matched = report.matches_expected ? 'Matched expectation' : 'Expected ' + check.expected;
+      el('div','outcome'+(report.matches_expected?'':' warn'),matched,card);
+      if (comparison) {
+        const changes = comparison.changed.length ? ' · Changed fields: ' + comparison.changed.join(', ') : '';
+        el('div','outcome'+(comparison.reproduced?'':' warn'),
+          (comparison.reproduced?'Replay matched':'Replay did not reproduce the saved result') + changes,card);
+      }
+      const detail = el('details','details',null,card);
+      el('summary','','Inputs, controls and engine results',detail);
+      el('pre','',JSON.stringify({check,evidence,proof:report.proof,versions:report.versions},null,2),detail);
+      const actions = el('div','reportActions',null,card);
+      for (const [title,action] of [
+        ['Reuse', () => editCheck(check)],
+        ['Replay', () => runCheck(report)],
+        ['Save check', () => saveCheck(check)],
+        ['Export report', () => saveCheck(report)]
+      ]) el('button','secondary',title,actions).onclick = action;
+    } else if (r.engine && Object.hasOwn(examples,r.engine)) {
+      el('button','secondary','Reuse input',card).onclick = () => {
+        $('engine').value = r.engine;
+        $('engine').onchange();
+        $('mathInput').value = item.question;
+        $('mathInput').focus();
+      };
+    }
   }
 }
 function renderJournal(){
@@ -563,23 +626,91 @@ for (const format of ['md','json']) $(format).onclick=async()=>{
 };
 const examples = {
   python:['91 is prime. 7 × 8 = 56.','Enter arithmetic or number theory claims.'],
+  property:['prime(n*n + n + 41)','Test an integer comparison or prime(expression) using Python and SQLite. Both bounds are included.'],
   sympy:['[1,0,-1]','Integer coefficients, highest degree first.'],
   spectrum:['[[0,1],[1,0]]','Enter a real symmetric integer matrix. Results are numerical.'],
   networkx:['[[1,2],[2,3],[3,1]]','Enter a list of undirected edges.'],
   z3:['[3,7,1]','Solve ax + by = c for integer x and y. Enter [a,b,c].'],
-  lean:['6 * 7 = 42','Prove a natural-number sum or product by decision in Lean 4.']
+  lean:['n * (n + 1) = n * n + n','Use a natural-number comparison. With n, Lean attempts a proof for every natural number. Requires a separate Lean 4 installation.']
 };
-$('engine').onchange=()=>{const ex=examples[$('engine').value];$('mathInput').value=ex[0];$('engineNote').textContent=ex[1];};
+let loadedReport = null;
+function edited() {
+  loadedReport = null;
+  $('compute').textContent = 'Check locally';
+  $('engineInfo').textContent = '';
+}
+const controls = document.querySelector('#evidenceView .controls');
+controls.addEventListener('input', edited);
+$('engine').onchange = () => {
+  edited();
+  const property = $('engine').value === 'property';
+  controls.classList.toggle('property',property);
+  $('propertyFields').hidden = !property;
+  const ex = examples[$('engine').value];
+  $('mathInput').value = ex[0];
+  $('engineNote').textContent = ex[1];
+  if (property) {
+    $('lower').value = '0'; $('upper').value = '100';
+    $('negativeControl').value = 'prime(n*n + n + 40)';
+    $('expected').value = 'refuted';
+    $('assumptions').value = '';
+    $('requireLean').checked = false;
+  }
+};
 $('engine').onchange();
-$('compute').onclick=async()=>{
-  const question=$('mathInput').value, id=projectId;
-  $('compute').disabled=true;
-  try{
-    const result=await window.lab.request({action:'check',engine:$('engine').value,input:question,project:id});
-    if(id===projectId){journal.push({question,result,status:'complete'});drawLedger();$('ledger').scrollTop=0;}
-    $('engineInfo').textContent='Check complete · '+(id?'saved locally':'unsaved');
-  }catch(e){$('engineInfo').textContent=clean(e.message);}finally{$('compute').disabled=false;}
+function editCheck(doc) {
+  $('engine').value = 'property';
+  $('engine').onchange();
+  const spec = doc.check || doc;
+  $('mathInput').value = spec.claim;
+  for (const name of ['lower','upper','expected','assumptions']) $(name).value = spec[name];
+  $('negativeControl').value = spec.negative_control;
+  $('requireLean').checked = spec.require_lean;
+  if (doc.check) {
+    loadedReport = doc;
+    $('compute').textContent = 'Replay report';
+  }
+  controls.scrollTop = 0;
+  $('mathInput').focus();
+}
+function info(message, warn=false) {
+  $('engineInfo').textContent = message;
+  $('engineInfo').classList.toggle('warn', warn);
+}
+$('loadCheck').onclick = async () => {
+  try {
+    const doc = await window.lab.importCheck();
+    if (doc) editCheck(doc);
+  } catch(e) {info(clean(e.message),true);}
 };
+async function saveCheck(doc) {
+  try {
+    if (await window.lab.saveCheck(doc)) info(doc.check?'Evidence report saved.':'Check saved.');
+  } catch(e) {info(clean(e.message),true);}
+}
+async function runCheck(replay) {
+  if ($('compute').disabled) return;
+  const id = projectId, engine = replay ? 'property' : $('engine').value;
+  let input = $('mathInput').value;
+  if (engine === 'property') input = JSON.stringify(replay || {
+    schema:'appendix-b/check/v1', claim:input, lower:$('lower').valueAsNumber, upper:$('upper').valueAsNumber,
+    negative_control:$('negativeControl').value, expected:$('expected').value,
+    assumptions:$('assumptions').value, require_lean:$('requireLean').checked
+  });
+  $('compute').disabled = true;
+  info('Checking locally…');
+  try {
+    const result = await window.lab.request({action:'check',engine,input,project:id});
+    const question = result.report ? result.ledger[0].claim : input;
+    if (id === projectId) {
+      journal.push({question,result,status:'complete'});
+      drawLedger(); $('ledger').scrollTop = 0;
+    }
+    info('Check complete · '+(id?'saved locally':'unsaved'));
+  } catch(e) {info(clean(e.message),true);}
+  finally {$('compute').disabled=false;}
+}
+$('compute').onclick = () => runCheck(loadedReport);
 drawLedger();projectList(store.get('project')).catch(errorStatus);
 
 /* ── boot ─────────────────────────────── */

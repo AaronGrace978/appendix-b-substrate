@@ -1,0 +1,10 @@
+{
+  "assumptions": "Check primality at every integer in the interval.",
+  "claim": "prime(n*n + n + 41)",
+  "expected": "refuted",
+  "lower": 0,
+  "negative_control": "prime(n*n + n + 40)",
+  "require_lean": false,
+  "schema": "appendix-b/check/v1",
+  "upper": 100
+}

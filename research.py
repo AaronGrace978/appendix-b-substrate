@@ -148,7 +148,8 @@ class Projects:
     def save(self, pid, question, data, status="complete", seq=None):
         # Allow-list persisted fields. Never serialize provider config, keys or reasoning streams.
         fields = ("text", "model", "provider", "seconds", "usage", "runs", "ledger", "segments",
-                  "checks", "strategy", "truncated", "notice", "recovered", "turns", "state", "condition")
+                  "checks", "strategy", "truncated", "notice", "recovered", "turns", "state", "condition",
+                  "engine", "report", "comparison", "fallback")
         payload = json.dumps({k: data[k] for k in fields if k in data}, ensure_ascii=False)
         with closing(self.connect()) as db, db:
             db.execute("UPDATE projects SET updated=? WHERE id=?", (time.time(), pid))
@@ -175,6 +176,12 @@ def markdown(project):
             out.append(r.get("text", ""))
         for row in r.get("ledger", []):
             out.append(f"- **{row['status']}** · {row['claim']} — {row['detail']} ({row['source']})")
+        if r.get("report"):
+            data = json.dumps(r["report"], indent=2, sort_keys=True)
+            fence = "`" * max([3] + [len(x)+1 for x in re.findall("`+", data)])
+            out.append(f"### Reproducible evidence\n\n{fence}json\n{data}\n{fence}")
+            if r.get("comparison"):
+                out.append("Replay " + json.dumps(r["comparison"]))
     return "\n\n".join(out) + "\n"
 
 

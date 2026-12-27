@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "appendix-b"
+dynamic = ["version"]
+description = "Offline verification of bounded integer claims with reproducible evidence and optional Lean 4 proofs"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "Aaron Grace"}]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/AaronGrace978/appendix-b-substrate"
+
+[project.scripts]
+appendix-b = "appendix_b.__main__:main"
+
+[tool.setuptools]
+packages = ["appendix_b"]
+
+[tool.setuptools.dynamic]
+version = {attr = "appendix_b.__version__"}

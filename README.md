@@ -21,7 +21,27 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
-## Release 1.0.3 · Windows and Android
+## Release 1.1.0 · Reusable verification
+
+[Download Appendix B for Windows x64 or the Python wheel](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.1.0) · [Verification guide](VERIFICATION.md) · [Release notes](releases/v1.1.0.md)
+
+Open **Evidence → Integer property**. Check whether n² + n + 41 is prime from 0 through 100. Python and SQLite independently find the first failure at **n = 40**, where the value is 1,681 = 41². Save the claim, bounds, assumptions, negative control and expectation. Reuse the inputs, export the evidence or replay it offline.
+
+From a source checkout, try the same example with Python 3.10 or later.
+
+```sh
+python -m appendix_b verify examples/euler.json -o report.json
+python -m appendix_b replay report.json
+```
+
+The [SDK and CLI](VERIFICATION.md) run without third-party dependencies. A finite result covers the specified interval. For a formal proof, the optional Lean 4 adapter accepts closed comparisons and selected identities over all natural numbers. Only the displayed theorem receives the proof label.
+
+**Local fallback** is off by default. Enable it for the session and enter a trusted installed Ollama model to let desktop Chat continue after rate limits or selected server errors. It sends conversation history and tool results to the local server. The next user turn starts with the selected provider. See the [desktop guide](desktop/README.md).
+
+Check the release SHA-256 file before installation. The Windows installer is unsigned. The [signed Android 1.0.3 APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. The [Android guide](android/README.md) distinguishes the current source build from that APK.
+
+<details>
+<summary>Earlier improvements in 1.0.3</summary>
 
 Appendix B checks thousands separators and multi-digit superscripts in equations such as `168 × 8 = 1,344` and `4,096 × 2,048 = 2²³`. Saved evidence keeps its original verdict. To check an older calculation again, paste the equation into Evidence on Windows or Lab on Android.
 
@@ -31,7 +51,7 @@ Appendix B preserves mathematical Unicode across Windows pipe encodings and hand
 
 Run [the Conway example](examples/conway.py) with `python examples/conway.py`. It uses a finite prefix check to discover 92 recurring look-and-say elements from seed 1 and derive the growth polynomial in one bounded Python run. Add `--export` from a terminal to write the element table, matrix, polynomial and exact bounds to the current folder.
 
-Download the [Windows x64 installer or signed Android APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3). Check the matching SHA-256 file before installation. The Windows installer is unsigned. The [Android guide](android/README.md) covers supported phones, installation and local builds.
+</details>
 
 ### A research session
 
@@ -282,6 +302,7 @@ flowchart LR
 |---|---|
 | `runtime_v2.py` | Protocol runtime: decomposition, hypotheses, attacks, claim-bound evidence, verdicts, SQLite event history |
 | `behavioral.py` | Coupled substrate dynamics, strategy rotation, bounded candidate search, persistent state |
+| `appendix_b/` | Reusable integer checks, dual evaluation, Lean 4, replay and CLI |
 | `code_runner.py` | Restricted runner for model-written code |
 | `chat_checks.py` | Independent checks for claims in free text (bounded AST arithmetic, primes, letters, Collatz, number theory) |
 | `desktop_bridge.py` | Provider gateway: streaming, native tool calls, retries on 5xx/429, reasoning streams, chat loop |

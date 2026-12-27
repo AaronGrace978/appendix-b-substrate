@@ -11,3 +11,6 @@ local.properties
 *.keystore
 *.apk
 *.aab
+
+*.egg-info/
+dist/

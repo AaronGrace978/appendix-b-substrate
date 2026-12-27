@@ -93,8 +93,8 @@ public class LabActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         else root.setFitsSystemWindows(true);
         LinearLayout bar=stack(root,true); pad(bar,14,6);
-        TextView mark=text(bar,"B",20,MINT,true); mark.setGravity(Gravity.CENTER);
-        mark.setBackground(box(0xff12272c,MINT,10)); mark.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
+        ImageView mark=new ImageView(this); mark.setImageResource(R.drawable.icon);
+        bar.addView(mark,new LinearLayout.LayoutParams(dp(40),dp(40)));
         title=button(bar,"Appendix B  ▾",INK,this::projects); flex(title); title.setMaxLines(2);
         title.setGravity(Gravity.CENTER_VERTICAL); title.setTextSize(17);
         settings=button(bar,"Model",MINT,this::configure);
@@ -251,12 +251,13 @@ public class LabActivity extends Activity {
             .setNegativeButton("Cancel",null).setPositiveButton("Create",(d,i)->create(value(e),branch)).show();
     }
     private void export(String type){
-        request(obj("action","project","op","export","project",pid,"format",type),r->{
-            exportText=(String)r;
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(type.equals("md")?"text/markdown":"application/json")
-                .putExtra(Intent.EXTRA_TITLE,"Appendix-B."+type),44);
-        });
+        request(obj("action","project","op","export","project",pid,"format",type),r->saveDocument((String)r,"Appendix-B."+type));
+    }
+    private void saveDocument(String content,String name){
+        exportText=content;
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(name.endsWith(".md")?"text/markdown":"application/json")
+            .putExtra(Intent.EXTRA_TITLE,name),44);
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
@@ -330,6 +331,15 @@ public class LabActivity extends Activity {
                 text(c,state.toUpperCase(java.util.Locale.ROOT)+"  ·  "+row.optString("claim"),13,tint,true);
                 if(evidence)text(c,row.optString("detail"),14,PALE,false).setTextIsSelectable(true);
             }
+            JSONObject report=r.optJSONObject("report");
+            if(evidence && report!=null){
+                JSONObject comparison=r.optJSONObject("comparison");
+                if(comparison!=null)text(c,comparison.optBoolean("reproduced")?"Replay matched":"Replay did not match",14,PALE,true);
+                LinearLayout tools=stack(c,true);
+                button(tools,"Replay",MINT,()->verifyProperty(report));
+                button(tools,"Save check",PURPLE,()->saveDocument(report.optJSONObject("check").toString(),"Appendix-B-check.json"));
+                button(c,"Export report",PURPLE,()->saveDocument(report.toString(),"Appendix-B-report.json"));
+            }
             if(item.optString("status").equals("paused"))button(c,"Resume from checkpoint",AMBER,()->ask(q,true));
         }
         if(!evidence && items.length()>0)bottom();
@@ -347,12 +357,34 @@ public class LabActivity extends Activity {
                 prompt.setText("Review this Python script:\n```python\n"+source+"\n```");prompt.requestFocus();
             }).show();
     }
+    private void verifyProperty(JSONObject input){
+        request(obj("action","check","engine","property","input",input.toString(),"project",pid),
+            r->request(obj("action","project","op","open","project",pid),p->{project=(JSONObject)p;page="Evidence";draw();}));
+    }
     private void lab(){
         LinearLayout c=card();text(c,"Offline verifier",20,INK,true);
         text(c,"Check arithmetic and number theory claims with Python. No model or key required.",14,PALE,false);
         EditText input=field(c,"Enter a checkable claim","91 is prime. 7 × 8 = 56.");
         button(c,"Check & save  →",MINT,()->request(obj("action","check","engine","python","input",value(input),"project",pid),
             r->request(obj("action","project","op","open","project",pid),p->{project=(JSONObject)p;page="Evidence";draw();})));
+        LinearLayout property=card();text(property,"Integer property",20,INK,true);
+        text(property,"Python and SQLite check every n in the interval, including both endpoints.",14,PALE,false);
+        EditText claim=field(property,"Claim","prime(n*n+n+41)");
+        text(property,"First and last n",13,PALE,true);
+        LinearLayout bounds=stack(property,true);
+        EditText lower=field(bounds,"First","0"),upper=field(bounds,"Last","100");flex(lower);flex(upper);
+        text(property,"Negative control · must fail at least once",13,PALE,true);
+        EditText control=field(property,"Known false claim","prime(n*n+n+40)");
+        CheckBox expect=new CheckBox(this);
+        expect.setText("Expect a counterexample");expect.setTextColor(INK);expect.setChecked(true);property.addView(expect);
+        button(property,"Check range & save",MINT,()->{
+            try{
+                verifyProperty(obj("schema","appendix-b/check/v1","claim",value(claim),
+                    "lower",Integer.parseInt(value(lower)),"upper",Integer.parseInt(value(upper)),
+                    "negative_control",value(control),"require_lean",false,"assumptions","",
+                    "expected",expect.isChecked()?"refuted":"supported"));
+            }catch(NumberFormatException ex){show("Enter whole numbers for both bounds.");}
+        });
         LinearLayout e=card();text(e,"Letter experiment",20,INK,true);
         text(e,"Use the connected model with a known-false control. Up to four candidates. Provider charges may apply.",14,PALE,false);
         EditText word=field(e,"Word","strawberry"),letter=field(e,"Target letter","r");

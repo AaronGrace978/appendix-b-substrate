@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'unsafe-inline';">
+<link rel="icon" href="icon.png">
 <title>Appendix B — Cognitive Research Lab</title>
 <style>
 :root{
@@ -25,7 +26,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 /* ── rail ─────────────────────────────── */
 aside{position:relative;height:100vh;min-height:0;border-right:1px solid var(--line);background:linear-gradient(180deg,#0b1016,#080b10);display:flex;flex-direction:column;padding:22px 18px;gap:26px;overflow-y:auto}
 .brand{display:flex;gap:12px;align-items:center}
-.glyph{width:38px;height:38px;border:1px solid var(--teal);border-radius:8px;display:grid;place-items:center;font:700 17px var(--mono);color:var(--teal);box-shadow:0 0 18px rgba(94,234,212,.18),inset 0 0 12px rgba(94,234,212,.08)}
+.brand img{width:44px;height:44px}
+.brand small{display:block;margin-top:5px}
 .brand b{display:block;font:700 15px/1.1 var(--mono);letter-spacing:.18em}
 .brand small{color:var(--dim);font-size:11.5px}
 nav{display:grid;gap:4px}
@@ -223,11 +225,30 @@ aside{gap:18px} .credit{padding-bottom:10px}
 #ledger .run{margin-top:10px} .run .ghost{margin-left:auto}
 #ledger .result>strong{white-space:pre-wrap}
 #projectActions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+#fallbackSettings{padding:10px;border:1px solid var(--line);border-radius:8px}
+#fallbackSettings[open] summary{margin-bottom:12px}
+#fallbackSettings .f{margin:10px 0}
+#fallbackSettings input[type=text]{font-size:13px}
+.controls,.f,.row>*{min-width:0}
+#propertyFields{display:grid;gap:12px}
+#propertyFields .row{grid-template-columns:repeat(2,minmax(0,1fr))}
+#evidenceView .controls{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content}
+#evidenceView .controls.property #mathInput{min-height:62px;font:14px/1.5 var(--mono)}
+#propertyFields .toggle input{flex-shrink:0}
+#ledger .reportActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#ledger button.secondary{font-size:12px;padding:6px 10px;color:var(--ink)}
+.secondary:not(:disabled):hover{border-color:var(--teal)}
+#ledger .details{padding:10px 0}
+#ledger .outcome{font:12px/1.6 var(--mono);color:var(--teal)}
+#ledger .outcome.warn,#engineInfo.warn{color:var(--amber)}
+#ledger .witness{border-left:2px solid var(--red);background:var(--bg);padding:10px 14px;margin-top:10px}
+#ledger .witness b{display:block;font:600 14px var(--mono);margin-top:4px}
+#about{padding-left:0;color:var(--ink)}
 </style>
 </head>
 <body>
 <aside>
-  <div class="brand"><div class="glyph">B</div><div><b>APPENDIX B</b><small>Cognitive Research Lab · v1.0.3</small></div></div>
+  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.1.0</small></div></div>
   <nav role="tablist">
     <button role="tab" id="tabChat" aria-selected="true" data-view="chatView"><i></i>Chat</button>
     <button role="tab" id="tabEvidence" aria-selected="false" data-view="evidenceView"><i></i>Evidence</button>
@@ -253,7 +274,13 @@ aside{gap:18px} .credit{padding-bottom:10px}
     <div class="label" style="margin-bottom:10px">Substrate state</div>
     <div class="gauges" id="gauges"><div class="muted">Run an experiment to populate the continuous state variables.</div></div>
   </div>
-  <div class="credit">Workflow state, not feelings. Model critique is not proof.<br>With credit to <a href="https://github.com/AaronGrace978/DinoClaw">DinoClaw</a>.</div>
+  <details id="fallbackSettings">
+    <summary id="fallbackSummary">Local fallback · off</summary>
+    <label class="toggle"><input type="checkbox" id="useFallback">Enable for this session</label>
+    <label class="f"><span>Ollama Local model</span><input type="text" id="fallbackModel" placeholder="e.g. qwen3:8b" maxlength="160" disabled></label>
+    <div class="muted">After a rate limit or server error, Chat can send the conversation and tool results to your local Ollama server. The next turn starts with the selected provider.</div>
+  </details>
+  <div class="credit"><button id="about" class="ghost">About Appendix B</button><br>BostonAI.io · With credit to DinoClaw</div>
 </aside>
 
 <div class="app">
@@ -271,7 +298,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
   <section class="view active" id="chatView">
     <div id="log"><div class="thread" id="thread">
       <div class="empty" id="empty">
-        <div class="glyph" style="margin:0 auto;width:46px;height:46px;font-size:20px">B</div>
+        <img src="icon.png" width="64" height="64" alt="">
         <h2>Talk to the model</h2>
         <p>Pick a provider and model above. Turn on <b>Protocol</b> to make it answer through decompose → attack → verify → conclude. Turn on <b>Code</b> to let it run Python to compute and check its work. Arithmetic, primality, letter-count, Collatz and number-theory claims (gcd, factorials, congruences, factorizations, divisors, nth primes, Fibonacci…) in replies are checked independently and feed the substrate state.</p>
         <div class="chips">
@@ -302,6 +329,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
       <h3>Check a claim</h3>
       <label class="f"><span>Engine</span><select id="engine">
         <option value="python">Python · local claims</option>
+        <option value="property">Integer property</option>
         <option value="sympy">SymPy · factor polynomial</option>
         <option value="spectrum">NumPy / SciPy · eigenvalues</option>
         <option value="networkx">NetworkX · graph properties</option>
@@ -310,9 +338,21 @@ aside{gap:18px} .credit{padding-bottom:10px}
       </select></label>
       <div class="muted" id="engineNote"></div>
       <label class="f"><span>Input</span><textarea id="mathInput"></textarea></label>
+      <div id="propertyFields" hidden>
+        <div class="row">
+          <label class="f"><span>First n</span><input type="number" id="lower" value="0" required></label>
+          <label class="f"><span>Last n</span><input type="number" id="upper" value="100" required></label>
+        </div>
+        <label class="f"><span>Negative control</span><input id="negativeControl" maxlength="240" value="prime(n*n + n + 40)"></label>
+        <div class="muted">Choose a claim that fails at least once in this range. Both engines must find the failure.</div>
+        <label class="f"><span>Expected verdict</span><select id="expected"><option value="supported">Supported</option><option value="refuted" selected>Refuted</option></select></label>
+        <label class="f"><span>Assumptions · optional</span><input id="assumptions" maxlength="1000" placeholder="Notes for the report"></label>
+        <label class="toggle"><input id="requireLean" type="checkbox">Require Lean 4 for support</label>
+      </div>
       <button class="primary" id="compute">Check locally</button>
-      <div class="muted" id="engineInfo">Windows includes the Python math engines. Lean 4 requires a separate installation. See the desktop guide.</div>
-      <div class="card">An exit code records execution. Only the specific claims checked by an independent verifier receive its verdict.</div>
+      <button class="secondary" id="loadCheck">Open check or report…</button>
+      <div class="muted" id="engineInfo" role="status"></div>
+      <div class="card muted">Check up to 10,000 consecutive values with Integer property. Save the check to change inputs later, or replay a report to compare evidence.</div>
       <button class="secondary" id="deleteProject" hidden>Delete local project</button>
     </div>
     <div class="out" id="ledger"></div>

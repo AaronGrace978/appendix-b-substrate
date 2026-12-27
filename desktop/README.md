@@ -1,4 +1,4 @@
-# Appendix B 1.0 · Windows desktop lab
+# Appendix B 1.1 · Windows desktop lab
 
 ## Research tools
 
@@ -10,7 +10,15 @@ Use **New** for a persistent local project. **Branch** copies its journal. **Lea
 
 The Windows installer includes SymPy, NumPy, SciPy, NetworkX and Z3 for the fixed operations listed in Evidence. Source builds can install the pinned math dependencies into a separate Python 3.12 or 3.13 virtual environment with `python -m pip install -r requirements-math.txt`. Set `APPENDIX_B_MATH_PYTHON` to that environment's Python executable before launching. Operations accept bounded integer JSON lists and run in fresh processes with a time limit. They do not make third-party imports available to model scripts.
 
-For the optional formal check, install Lean 4 and set `APPENDIX_B_LEAN` to the full path of a trusted `lean` executable. Restart the app. Try `6 * 7 = 42` in Evidence. The adapter builds a natural-number sum or product proposition and requires an axiom-free result. No arbitrary tactic or proof text is accepted.
+**Integer property** checks every input in an inclusive interval with Python and SQLite. Start with the default example, save its check, then export and replay its report. The [verification guide](../VERIFICATION.md) explains the grammar, exit codes, bounds and proof limits.
+
+For the optional formal check, install Lean 4 and set `APPENDIX_B_LEAN` to the full path of a trusted `lean` executable. Restart the app. Try `6 * 7 = 42` or `n * (n + 1) = n^2 + n` in Evidence. A proof containing n ranges over all natural numbers.
+
+## Local fallback
+
+Open **Local fallback** in the sidebar. Switch it on for the session and enter an installed model ID from `ollama list`. Only the model name is remembered between sessions. Start a trusted Ollama service at `127.0.0.1:11434`. The fallback uses a direct connection with redirects disabled. It checks model information and rejects known cloud tags and remote aliases. You must trust the local service and its model configuration.
+
+Desktop Chat can switch once per turn, following normal retries for HTTP 429, 500, 502, 503, 504 or 529 before a response starts. It sends the conversation and execution results to the local model. Provider credentials, private reasoning and provider-specific tool IDs stay out of the fallback context. It preserves remaining rounds and uses explicit Python run blocks if Code is on. Review the notice and actual model in the reply. A subsequent user turn returns to the original provider, including project context. Select Ollama Local as the main provider to stay local. Experiments and benchmark comparisons keep their configured models.
 
 ## Running from source
 
@@ -31,7 +39,7 @@ Ollama Cloud and Ollama Local. Enter API keys per session or use environment var
 OPENAI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY.
 Refresh model catalog to see API-returned IDs; not every listed model supports text generation.
 Local Ollama must be running on port 11434. Cloud requests send task data to the selected
-provider and incur charges. No automatic fallback or secret persistence. Keys are sent to
+provider and incur charges. Local fallback starts disabled. Keys are sent to
 the Python child via stdin, not command-line arguments. SQLite stores research traces and
 state under Electron userData/research; do not enter sensitive tasks.
 

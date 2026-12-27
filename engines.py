@@ -2,8 +2,6 @@
 import json
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,10 +75,38 @@ def isolated(command, data):
     return result.stdout.strip()
 
 
+def property_check(raw):
+    from appendix_b import REPORT, loads, replay, verify
+    doc = loads(raw)
+    comparison = None
+    if doc["schema"] == REPORT:
+        comparison = replay(doc)
+        report = comparison.pop("report")
+    else:
+        report = verify(doc)
+    spec = report["check"]
+    claim = f"{spec['claim']}   ·   {spec['lower']} ≤ n ≤ {spec['upper']}"
+    status = {"supported": "independently verified"}.get(report["verdict"], report["verdict"])
+    detail = report["reason"]
+    witness = report["counterexample"]
+    if witness:
+        values = (f"value = {witness['value']}" if "value" in witness
+                  else f"left = {witness['left']}, right = {witness['right']}")
+        detail += f"\nFirst counterexample at n = {witness['n']} with {values}."
+    rows = [dict(id=report["check_id"], claim=claim, status=status, detail=detail, source="Python + SQLite")]
+    if report["proof"]:
+        proof = report["proof"]
+        rows.append(dict(id=report["check_id"], claim=proof["source"].split(" := ")[0],
+                         status="formally proven", detail=proof["output"], source=proof["version"]))
+    return dict(model="Integer property", ledger=rows, text=detail, report=report, comparison=comparison)
+
+
 def check(engine, raw):
     from chat_checks import extract_checks
     from research import ledger
     from runtime_v2 import claim_id
+    if engine == "property":
+        return property_check(raw)
     if not isinstance(raw, str) or not 0 < len(raw) <= 10000:
         raise ValueError("Enter 1–10,000 characters.")
     if engine == "python":
@@ -88,18 +114,10 @@ def check(engine, raw):
         rows = ledger(raw, raw, [], checks, False)
         return dict(model="Python", checks=checks, ledger=rows, text=f"{len(checks)} independent checks.")
     if engine == "lean":
-        match = re.fullmatch(r"\s*(\d{1,9})\s*([+*])\s*(\d{1,9})\s*=\s*(\d{1,18})\s*", raw)
-        if not match:
-            raise ValueError("Supported Lean propositions are natural-number sums and products, e.g. 6 * 7 = 42")
-        a, op, b, c = match.groups()
-        lean = os.getenv("APPENDIX_B_LEAN") or shutil.which("lean")
-        if not lean:
-            raise ValueError("Install Lean 4 and set APPENDIX_B_LEAN to its executable.")
-        source = f"theorem checked : ({int(a)} : Nat) {op} {int(b)} = {int(c)} := by decide\n#print axioms checked\n"
-        result = isolated([lean, "--stdin"], source)
-        if "does not depend on any axioms" not in result:
-            raise ValueError("Could not certify this proposition.")
-        text, status = source + result, "formally proven"
+        from appendix_b.lean import certify
+        proof = certify(raw)
+        text = proof["source"] + proof["output"] + "\n" + proof["version"]
+        status = "formally proven"
     elif engine in ("sympy", "networkx", "spectrum", "z3"):
         python = os.getenv("APPENDIX_B_MATH_PYTHON") or sys.executable
         text = isolated([python, "-I", "-X", "utf8", str(Path(__file__).resolve()), engine], raw)

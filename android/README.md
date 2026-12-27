@@ -11,7 +11,9 @@ The native phone client supports Android 8 and later on 64-bit ARM and x86 devic
 
 The phone runs the trusted bridge in Chaquopy. Model Python runs separately in a fresh WebView worker using packaged Pyodide. The worker receives the snippet only. File access, external loads and content access are disabled. Worker startup counts against 15 seconds. The worker has no JavaScript-to-Java bridge. WASM Python and desktop CPython support different subsets of the standard library. Treat all generated code as untrusted. Successful execution alone cannot certify the result.
 
-The full external engine panel, local Ollama and comparative experiments are on desktop. The Android Lab supports built-in checks and the controlled letter experiment. Projects are app-private SQLite records, with no automatic cross-device sync. Deleting the app removes local projects. Export first.
+Source builds from 1.1.0 also have **Integer property** in Lab. Check up to 10,000 integers offline with Python and SQLite. Use Evidence to replay the result or export a check or report for the desktop app and CLI. The signed 1.0.3 APK predates these additions.
+
+The full external engine panel, local Ollama and comparative experiments are on desktop. Projects are app-private SQLite records, with no automatic cross-device sync. Deleting the app removes local projects. Export first.
 
 ## Build from source
 

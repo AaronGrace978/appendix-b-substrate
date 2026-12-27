@@ -3,7 +3,7 @@ name: Windows release
 on:
   push:
     branches: [main, 'release/**']
-    paths: ['.github/workflows/windows-release.yml', 'desktop/**', 'desktop_bridge.py', 'behavioral.py', 'runtime_v2.py', 'chat_checks.py', 'code_runner.py', 'research.py', 'engines.py', 'requirements-math.txt']
+    paths: ['.github/workflows/windows-release.yml', 'desktop/**', 'desktop_bridge.py', 'behavioral.py', 'runtime_v2.py', 'chat_checks.py', 'code_runner.py', 'research.py', 'engines.py', 'requirements-math.txt', 'appendix_b/**', 'pyproject.toml']
     tags: ['v*']
   workflow_dispatch:
 
@@ -78,6 +78,9 @@ jobs:
           foreach ($file in @('runtime_v2.py','behavioral.py','desktop_bridge.py','chat_checks.py','code_runner.py','research.py','engines.py','README.md')) {
             Copy-Item -LiteralPath $file -Destination $appDir
           }
+          $sdk = New-Item -ItemType Directory -Path (Join-Path $appDir 'appendix_b')
+          Copy-Item -Path 'appendix_b/*.py' -Destination $sdk.FullName
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $stage 'LICENSE.txt')
           @{name='appendix-b-desktop-lab'; productName='Appendix B'; version=$env:APP_VERSION; main='desktop/main.cjs'} | ConvertTo-Json | Set-Content (Join-Path $appDir 'package.json') -Encoding utf8
           $pyHome = (python -c "import sys; print(sys.base_prefix)").Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -111,7 +114,7 @@ jobs:
           AppId=AppendixBResearchLab
           AppName=Appendix B
           AppVersion=$($env:APP_VERSION)
-          AppPublisher=Appendix B (with credit to DinoClaw)
+          AppPublisher=BostonAI.io
           DefaultDirName={localappdata}\Programs\Appendix B
           DefaultGroupName=Appendix B
           PrivilegesRequired=lowest
@@ -125,14 +128,20 @@ jobs:
           SetupIconFile=$((Resolve-Path 'desktop/icon.ico').Path)
           WizardStyle=modern
           AppPublisherURL=https://github.com/AaronGrace978/appendix-b-substrate
+          AppSupportURL=https://github.com/AaronGrace978/appendix-b-substrate/issues
+          AppUpdatesURL=https://github.com/AaronGrace978/appendix-b-substrate/releases/latest
+          VersionInfoCompany=BostonAI.io
+          VersionInfoProductName=Appendix B
+          VersionInfoDescription=Appendix B Setup
+          VersionInfoCopyright=Aaron Grace
           VersionInfoVersion=$($env:APP_VERSION)
           [Files]
           Source: "$env:APPENDIX_STAGE\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"
           [Icons]
-          Name: "{group}\Appendix B"; Filename: "{app}\Appendix B.exe"
-          Name: "{autodesktop}\Appendix B"; Filename: "{app}\Appendix B.exe"; Tasks: desktopicon
+          Name: "{group}\Appendix B"; Filename: "{app}\Appendix B.exe"; AppUserModelID: "io.bostonai.appendix"
+          Name: "{autodesktop}\Appendix B"; Filename: "{app}\Appendix B.exe"; AppUserModelID: "io.bostonai.appendix"; Tasks: desktopicon
           [Run]
           Filename: "{app}\Appendix B.exe"; Description: "Launch Appendix B"; Flags: nowait postinstall skipifsilent
           "@ | Set-Content $script -Encoding utf8
@@ -145,9 +154,27 @@ jobs:
           $p = Start-Process -FilePath (Join-Path $testDir 'Appendix B.exe') -ArgumentList '--smoke-test' -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Installed app timed out' }
           if ($p.ExitCode -ne 0) { throw "Installed app failed: $($p.ExitCode)" }
-          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
-          "$sha  Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe" | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+          $meta = (Get-Item (Join-Path $testDir 'Appendix B.exe')).VersionInfo
+          if ($meta.ProductName -ne 'Appendix B' -or $meta.CompanyName -ne 'BostonAI.io') { throw 'Missing application branding' }
           "APPENDIX_ASSETS=$out" >> $env:GITHUB_ENV
+      - name: Build the SDK, exercise the installed CLI and checksum both artifacts
+        shell: pwsh
+        run: |
+          $out = $env:APPENDIX_ASSETS
+          python -m pip wheel --no-deps --wheel-dir $out .
+          if ($LASTEXITCODE -ne 0) { throw 'Wheel build failed' }
+          $wheel = Join-Path $out "appendix_b-$($env:APP_VERSION)-py3-none-any.whl"
+          python -m pip install --no-index --no-deps $wheel
+          if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
+          Push-Location $env:RUNNER_TEMP
+          appendix-b verify "$env:GITHUB_WORKSPACE/examples/euler.json" -o evidence.json
+          if ($LASTEXITCODE -ne 0) { throw 'Verification failed' }
+          appendix-b replay evidence.json
+          if ($LASTEXITCODE -ne 0) { throw 'Replay failed' }
+          Pop-Location
+          Get-ChildItem $out -File -Include *.exe,*.whl -Recurse | Sort-Object Name | ForEach-Object {
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
+          } | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: Appendix-B-Windows-x64
@@ -165,7 +192,7 @@ jobs:
           if ($head -ne $env:GITHUB_SHA) { exit 0 }
           $assets = $env:APPENDIX_ASSETS
           Rename-Item -LiteralPath "$assets/SHA256SUMS.txt" -NewName "SHA256SUMS-Windows.txt"
-          gh release upload $tag "$assets/Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe" "$assets/SHA256SUMS-Windows.txt" --clobber
+          gh release upload $tag "$assets/Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe" "$assets/appendix_b-$($env:APP_VERSION)-py3-none-any.whl" "$assets/SHA256SUMS-Windows.txt" --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish Windows release on main or a matching version tag
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
@@ -177,5 +204,8 @@ jobs:
           if ($env:GITHUB_REF.StartsWith('refs/tags/') -and $env:GITHUB_REF_NAME -ne $tag) { throw 'Version mismatch' }
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -eq 0) { exit 0 }
-          gh release create $tag (Join-Path $env:APPENDIX_ASSETS "Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe") (Join-Path $env:APPENDIX_ASSETS 'SHA256SUMS.txt') --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Appendix B v$($env:APP_VERSION)" --generate-notes
+          $assets = (Get-ChildItem $env:APPENDIX_ASSETS -File).FullName
+          $notes = "releases/$tag.md"
+          $flags = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Appendix B v$($env:APP_VERSION)" @flags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

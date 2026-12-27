@@ -160,7 +160,10 @@ class ResearchTests(unittest.TestCase):
     def test_formal_label_requires_lean_and_restricted_input(self):
         with self.assertRaises(ValueError):
             check("lean", "example : False := by sorry")
-        with patch("engines.shutil.which", return_value="lean"), patch("engines.isolated",return_value="sorryAx"):
+        from subprocess import CompletedProcess
+        with patch("appendix_b.lean.shutil.which", return_value="lean"), patch(
+                "appendix_b.lean.subprocess.run", side_effect=[
+                    CompletedProcess([], 0, "Lean (version 4.19.0)"), CompletedProcess([], 0, "sorryAx")]):
             with self.assertRaises(ValueError):
                 check("lean", "1+1=2")
         self.assertIn("refuted", str(check("python","91 is prime.")))

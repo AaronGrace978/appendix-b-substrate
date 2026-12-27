@@ -14,8 +14,14 @@ def invoke(root, payload, host):
     req = json.loads(payload)
     directory = Path(root)
     directory.mkdir(parents=True, exist_ok=True)
-    if req.get("action") == "check" and req.get("engine") != "python":
-        raise ValueError("Use the desktop math environment for external engines.")
+    if req.get("action") == "check":
+        if req.get("engine") == "property":
+            from appendix_b import loads
+            doc = loads(req["input"])
+            if doc.get("check", doc)["require_lean"]:
+                raise ValueError("Lean 4 proofs require the desktop environment.")
+        elif req.get("engine") != "python":
+            raise ValueError("Use the desktop math environment for external engines.")
 
     def run(code):
         start = time.monotonic()

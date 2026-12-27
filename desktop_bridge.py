@@ -63,6 +63,25 @@ class ProviderError(RuntimeError):
         super().__init__(f"{name}: HTTP {code}" + (f" - {detail[:300]}" if detail else ""))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def local_fallback(model):
+    """Send no conversation until the loopback Ollama server confirms a local model."""
+    if (not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._:/-]{0,159}", model)
+            or "cloud" in model.lower()):
+        raise ValueError("Choose an installed Ollama model without a cloud tag.")
+    local = Provider("ollama-local", model=model)
+    local.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open
+    info = local.request("/show", {"model": model})
+    if (not isinstance(info, dict) or not info.get("model_info") or
+            any(info.get(k) for k in ("remote_host", "remote_model"))):
+        raise ValueError("Ollama did not confirm a local model. Fallback stopped.")
+    return local
+
+
 class Provider:
     def __init__(self, name, key="", model=""):
         self.name = name
@@ -72,19 +91,21 @@ class Provider:
         self.calls = 0
         self.usage = []
         self.limit = MAX_OUT
+        self.open = urllib.request.urlopen
+        self.received = False
 
     def request(self, path, body=None):
         req = urllib.request.Request(self.base + path, None if body is None else
                                      json.dumps(body).encode(), self._headers())
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
-                with urllib.request.urlopen(req, timeout=120) as res:
+                with self.open(req, timeout=120) as res:
                     return clean_unicode(json.loads(res.read(8 * 1024 * 1024)))
             except urllib.error.HTTPError as exc:
                 if exc.code in RETRY_CODES and attempt < len(RETRY_DELAYS):
                     time.sleep(RETRY_DELAYS[attempt])
                     continue
-                raise RuntimeError(f"{self.name}: HTTP {exc.code}") from None
+                raise ProviderError(self.name, exc.code) from None
 
     def models(self):
         if self.name.startswith("ollama"):
@@ -155,7 +176,7 @@ class Provider:
         req = urllib.request.Request(self.base + path, json.dumps(body).encode(), self._headers(True))
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
-                res = urllib.request.urlopen(req, timeout=300)
+                res = self.open(req, timeout=300)
                 break
             except urllib.error.HTTPError as exc:
                 detail = ""
@@ -183,6 +204,7 @@ class Provider:
                     return
                 line = raw.decode("utf-8", "replace").rstrip("\r\n")
                 if line:
+                    self.received = True
                     yield line
 
     def stream(self, messages, system="", on_delta=lambda s: None, cancelled=lambda: False,
@@ -195,6 +217,7 @@ class Provider:
         if not self.model:
             raise ValueError("select a model")
         self.calls += 1
+        self.received = False
         parts, thoughts, usage = [], [], {}
         self.stop_reason = ""
         self.last_tool_calls = []
@@ -203,6 +226,7 @@ class Provider:
 
         def think(text):
             if text:
+                self.received = True
                 text = clean_unicode(text)
                 thoughts.append(text)
                 on_thinking(text)
@@ -220,6 +244,7 @@ class Provider:
 
         def emit(text):
             if text:
+                self.received = True
                 text = clean_unicode(text)
                 parts.append(text)
                 on_delta(text)
@@ -522,12 +547,16 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     start = time.monotonic()
     convo, turns, segments, texts, thoughts = list(clean), [], [], [], []
     fallback_note = ""
+    fallback = None
     repaired = blocked = revised = second_requested = limit_hit = False
     prior = req.get("_prior", [])
     if prior:
         segments.extend(prior)
         convo.extend(replay(p, prior, "", native))
         turns.extend(record_runs("", prior))
+    # Keep provider-neutral history for a possible switch. Never forward native
+    # tool ids, encrypted reasoning or the primary provider's credentials.
+    plain_convo = list(plain_history) + (replay(p, prior, "", False) if prior else [])
     budget = min(MAX_OUT, int(req.get("output_budget", MAX_OUT)))
     rounds = min(CODE_ROUNDS, max(0, int(req.get("rounds", CODE_ROUNDS))))
     remaining = rounds
@@ -540,27 +569,41 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                 blocked = True
                 segments.append(dict(type="notice", text="Output budget exhausted or usage unavailable."))
                 break
-        try:
-            if on_delta is None and not native:
-                text = p.complete(convo, system_for(False))
-                p.last_tool_calls = []
-            else:
-                text = p.stream(convo, system_for(native), on_delta or (lambda t: None), cancelled, on_thinking,
-                                tools=native and remaining > 0)
-        except ProviderError as exc:
-            if native and exc.code in (400, 404, 422) and round_ == 0:
-                # Model or endpoint does not accept tools: fall back to fenced ```python run blocks.
-                native = False
-                convo = plain_history + (replay(p, prior, "", False) if prior else [])
-                fallback_note = "This model doesn't support tool calls; using code blocks instead."
-                text = p.stream(convo, system_for(False), on_delta or (lambda t: None), cancelled, on_thinking)
-                p.last_tool_calls = []
-            elif repaired and not any(r["type"] == "run" for r in segments) and exc.code != 429:
-                blocked = True
-                segments.append(dict(type="notice", text="UNEXECUTED · Provider could not complete the correction."))
+        text = None
+        while not cancelled():
+            try:
+                if on_delta is None and not native:
+                    text = p.complete(convo, system_for(False))
+                    p.last_tool_calls = []
+                else:
+                    text = p.stream(convo, system_for(native), on_delta or (lambda t: None), cancelled, on_thinking,
+                                    tools=native and remaining > 0)
                 break
-            else:
+            except ProviderError as exc:
+                if cancelled() or p.received:
+                    raise
+                if (req.get("fallback_model") and exc.code in RETRY_CODES
+                        and p.name != "ollama-local" and fallback is None):
+                    local = local_fallback(req["fallback_model"])
+                    if cancelled():
+                        break
+                    fallback = dict(provider=p.name, model=p.model, http=exc.code, round=round_ + 1)
+                    local.calls, local.usage, local.limit = p.calls, list(p.usage), p.limit
+                    segments.append(dict(type="notice", text=f"{p.name} returned HTTP {exc.code}. "
+                                         f"Continuing this turn on Ollama Local · {local.model}."))
+                    p, native, convo = local, False, list(plain_convo)
+                    continue
+                if native and exc.code in (400, 404, 422) and round_ == 0:
+                    native, convo = False, list(plain_convo)
+                    fallback_note = "This model doesn't support tool calls. Using code blocks instead."
+                    continue
+                if repaired and not any(r["type"] == "run" for r in segments) and exc.code != 429:
+                    blocked = True
+                    segments.append(dict(type="notice", text="UNEXECUTED · Provider could not complete the correction."))
+                    break
                 raise
+        if text is None:
+            break
         thoughts.append(getattr(p, "last_thinking", "") or "")
         calls = [c for c in (getattr(p, "last_tool_calls", None) or [])
                  if native and c.get("name") == TOOL_SPEC["name"]]
@@ -585,6 +628,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                 convo.extend([dict(role="assistant", content=MARKER.sub("", text).strip() or "Verification pending."),
                               dict(role="user", content="The app received no execution request. Call run_python now."
                                    if native else "Submit the calculation as a python run block now.")])
+                plain_convo.extend([convo[-2], dict(role="user", content="Submit the calculation as a python run block now.")])
                 texts.pop()  # never score claims from the rejected draft
                 continue
             unexecuted = (suspect or repaired and not any(s["type"] == "run" for s in segments))
@@ -599,6 +643,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                     convo.extend([dict(role="assistant", content=text), dict(role="user",
                         content="Independent refutation: " + failures[0]["detail"] +
                         ". Change methods and correct the answer. State any unresolved conflicts.")])
+                    plain_convo.extend(convo[-2:])
                     continue
                 if state0.skepticism >= .85 and has_run and not second_requested and tools and remaining:
                     successful = {s["code"].strip() for s in segments if s.get("ok")}
@@ -607,6 +652,7 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                         segments.append(dict(type="notice", text="Requesting a cross-check with a different method."))
                         convo.extend([dict(role="assistant", content=text), dict(role="user",
                             content="Use a different verification method in one more Python call. If unavailable, abstain.")])
+                        plain_convo.extend(convo[-2:])
                         continue
             turns.append({"role": "assistant", "content": MARKER.sub("", text).strip() or "(unexecuted)"})
             break
@@ -649,6 +695,8 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
         else:
             convo += [{"role": "assistant", "content": text}, {"role": "user", "content": feedback}]
         turns.extend(record_runs(text, results))
+        plain_convo.extend([dict(role="assistant", content=text or "Computation requested."),
+                            dict(role="user", content=feedback)])
     if repaired and not any(r["type"] == "run" for r in segments) and not texts:
         blocked = True
         texts.append("UNEXECUTED · No result received. Verification remains inconclusive.")
@@ -664,6 +712,8 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             "revised": revised, "seconds": time.monotonic() - start,
             "provider": p.name, "model": p.model, "thinking": thinking, "segments": segments,
             "runs": sum(1 for s in segments if s["type"] == "run")}
+    if fallback:
+        base["fallback"] = fallback
     if not full.strip() and base["runs"] and not cancelled():
         # A tools-only reply can end without any prose. Keep its run cards and
         # structured history available for a user-initiated continuation.
@@ -810,11 +860,16 @@ def handle(req, directory, on_delta=None, cancelled=lambda: False, on_thinking=l
         return value
     if action == "project":
         return Projects(directory).action(req)
+    if action == "load_check":
+        from appendix_b import loads
+        return loads(req["input"])
     if action == "check":
         from engines import check
         result = check(req["engine"], req["input"])
+        result["engine"] = req["engine"]
         if req.get("project"):
-            Projects(directory).save(req["project"], req["input"], result)
+            question = result["ledger"][0]["claim"] if result.get("report") else req["input"]
+            Projects(directory).save(req["project"], question, result)
         return result
     if action == "chat":
         req.pop("_prior", None)
