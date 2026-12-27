@@ -71,6 +71,15 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(len(fixed_calls), 1)
         self.assertNotIn("Research strategy", fixed_calls[0]["messages"][0]["content"])
 
+    def test_grouped_result_after_last_python_round(self):
+        runs = [reply(run="print(168 * 8)") for _ in range(4)]
+        answer = "Thus 168×8 = 1,344, including eight automorphisms with trivial underlying permutation."
+        r, calls = self.ask(*runs, reply(answer), adaptive=True)
+        self.assertEqual((r["runs"], len(calls)), (4, 5))
+        self.assertFalse(r["revised"])
+        self.assertNotIn("UNEXECUTED", str(r["segments"]))
+        self.assertEqual([c["verdict"] for c in r["checks"]], ["supported"])
+
     def test_policy(self):
         self.assertEqual(instruction(Dynamics(strain=.6), [])[0], Strategy.REDUCE)
         self.assertEqual(instruction(Dynamics(surprise=.6), [])[0], Strategy.COUNTEREXAMPLE)
