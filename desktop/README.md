@@ -1,4 +1,18 @@
-# Appendix B Desktop Lab (experimental v0.4)
+# Appendix B 1.0 · Windows desktop lab
+
+## Research tools
+
+Use **New** for a persistent local project. **Branch** copies its journal. **Leave** returns to your unsaved chat. **Evidence** contains local operations and a project delete control. Save Markdown or JSON to export your work. Reports contain questions, scripts and outputs. The selected provider gets your recent conversation, including prior tool results. Keep sensitive content out of the lab. Model state is shared across projects for each provider and model.
+
+**Adaptive** uses Protocol plus strategy selection and bounded follow-ups. Additional requests can incur charges. **Resume** restores saved execution results after a provider interruption. Script reuse places the source in the composer for review. Only enable Code for trusted models. The restricted Windows runner offers limited safeguards against accidents.
+
+## Math environments
+
+The Windows installer includes SymPy, NumPy, SciPy, NetworkX and Z3 for the fixed operations listed in Evidence. Source builds can install the pinned math dependencies into a separate Python 3.12 or 3.13 virtual environment with `python -m pip install -r requirements-math.txt`. Set `APPENDIX_B_MATH_PYTHON` to that environment's Python executable before launching. Operations accept bounded integer JSON lists and run in fresh processes with a time limit. They do not make third-party imports available to model scripts.
+
+For the optional formal check, install Lean 4 and set `APPENDIX_B_LEAN` to the full path of a trusted `lean` executable. Restart the app. Try `6 * 7 = 42` in Evidence. The adapter builds a natural-number sum or product proposition and requires an axiom-free result. No arbitrary tactic or proof text is accepted.
+
+## Running from source
 
 Requires Python 3.10+ and Node.js 22+ (npm). From the repository root:
 

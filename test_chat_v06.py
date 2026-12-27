@@ -37,6 +37,35 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(bad[0]["verdict"], "refuted")
         self.assertEqual(extract_checks("Set x = 5 and n == 3."), [])
 
+    def test_grouped_arithmetic(self):
+        checks = extract_checks("Thus 168×8 = 1,344, including eight lifts. "
+                                "1,344 × 512 = 688,128. 1,345 = 168×8.")
+        self.assertEqual([(c["claim"], c["verdict"]) for c in checks], [
+            ("168×8 = 1,344", "supported"),
+            ("1,344 × 512 = 688,128", "supported"),
+            ("1,345 = 168×8", "refuted"),
+        ])
+        self.assertEqual(checks[0]["detail"], "Python evaluates: 1344 = 1344")
+        self.assertEqual(evaluate("1,234,567.5 + 0.5"), 1234568)
+        self.assertEqual(extract_checks("1,000,000,000 + 1 = 1,000,000,000")[0]["verdict"], "refuted")
+
+    def test_numeric_boundaries(self):
+        for text in ("168×8 = 1,34", "12,34 × 2 = 68", "1,34 is prime", "1,2,3 = 1+2"):
+            with self.subTest(text=text):
+                self.assertEqual(extract_checks(text), [])
+        self.assertEqual([c["verdict"] for c in extract_checks("2+2=4, 3+3=6")], ["supported"] * 2)
+        self.assertEqual([c["kind"] for c in extract_checks("gcd(120,180) = 60")], ["functions"])
+        self.assertEqual(extract_checks("1,001 is composite.")[0]["claim"], "1,001 is composite")
+
+    def test_grouped_math_notation(self):
+        for text in ("2¹² = 4,096", "4,096 × 2,048 = 2²³", "168×8 = 1\u202f344",
+                     r"168 \times 8 = 1{,}344", r"168 \cdot 8 = 1\,344",
+                     "`1,344 ÷ 8 = 168 = 1344/8`"):
+            with self.subTest(text=text):
+                self.assertEqual([c["verdict"] for c in extract_checks(text)], ["supported"])
+        with self.assertRaises(ValueError):
+            evaluate("2⁶⁵")
+
     def test_evaluate_is_bounded(self):
         for expr in ("9**999999", "__import__('os')", "a + 1", ""):
             with self.assertRaises((ValueError, SyntaxError)):

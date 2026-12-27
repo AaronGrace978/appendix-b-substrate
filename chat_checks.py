@@ -11,19 +11,33 @@ import math
 import operator
 import re
 
-SUPERSCRIPTS = str.maketrans({"²": "**2", "³": "**3", "×": "*", "·": "*", "÷": "/", "^": "**", "−": "-", "–": "-"})
+_SYMBOLS = str.maketrans({"×": "*", "·": "*", "÷": "/", "^": "**", "−": "-", "–": "-"})
+_SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+_TO_DIGITS = str.maketrans(_SUPERSCRIPTS, "0123456789")
+_ARITH_OPS = r"+\-*/%×·÷^−–" + _SUPERSCRIPTS
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
         ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow}
-_EXPR = r"[\d\s+\-*/%().²³×·÷^−–]+"
+_GROUPED = r"\d{1,3}(?:,\d{3})+"
+_NUM = _GROUPED + r"(?!\d)|\d+"          # 3,628,800 or 3628800
+# Keep digit-comma-digit runs intact until validation. Prose punctuation ends a side.
+_EXPR = rf"(?:[\d \t(){_ARITH_OPS}]|\.(?=\d)|(?<=\d),(?=\d))+"
+_EQUATION = r"(?<![\w.])(?<!\d,)(?=[-−]?\d)" + _EXPR + r"(?:=\s*" + _EXPR + r")+"
 WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
 MAX_CHECKS = 16
 
 
 def evaluate(expr: str):
     """Safely evaluate a small arithmetic expression; raise ValueError otherwise."""
-    expr = expr.translate(SUPERSCRIPTS).strip()
+    expr = expr.translate(_SYMBOLS).strip()
+    # A contiguous exponent is one power, e.g. 2²³ means 2**23.
+    expr = re.sub(rf"[{_SUPERSCRIPTS}]+", lambda m: "**" + m[0].translate(_TO_DIGITS), expr)
     if not expr or len(expr) > 200 or not re.search(r"\d", expr):
         raise ValueError("not arithmetic")
+    # Only ungroup complete integer parts here, never function arguments in the source text.
+    if "," in expr:
+        expr = re.sub(r"(?<![\d.,])" + _GROUPED + r"(?!\d|,\d)", lambda m: m[0].replace(",", ""), expr)
+        if "," in expr:
+            raise ValueError("invalid digit grouping")
     tree = ast.parse(expr, mode="eval")
 
     def walk(node):
@@ -46,6 +60,8 @@ def evaluate(expr: str):
 
 
 def _same(a, b):
+    if type(a) is int and type(b) is int:
+        return a == b
     return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
 
@@ -63,13 +79,15 @@ def _check(kind, claim, ok, detail):
 
 def arithmetic(text):
     out = []
+    text = re.sub(r"(?<=\d)(?:\{,\}|\\,|\u2009|\u202f)(?=\d)", ",", text)
+    text = text.replace(r"\times", "×").replace(r"\cdot", "·")
     candidates = re.findall(r"`([^`\n]{3,200})`", text)
-    candidates += [m.group(0) for m in re.finditer(r"(?<![\w.])\d[\d\s+\-*/%().²³×·÷^−–]*=\s*" + _EXPR + r"(?:=\s*" + _EXPR + r")*", text)]
+    candidates += re.findall(_EQUATION, text)
     seen = set()
     for raw in candidates:
         if "=" not in raw or any(op in raw for op in ("==", "!=", "<=", ">=")):
             continue
-        sides = [s.strip(" .,;:") for s in raw.split("=")]
+        sides = [s.strip().rstrip(".,;:") for s in raw.split("=")]
         # Keep the sides Python can evaluate: "f(71) = 71² − 61 × 71 + 971 = 1681" still checks the
         # arithmetic even though "f(71)" is not a number. Dropping a side keeps the chain's claim
         # (every remaining side equal), so this never invents a claim the text did not make.
@@ -84,10 +102,10 @@ def arithmetic(text):
         if len(kept) < 2:
             continue
         # A bare "x = 5"-style line has no operator on either side: nothing to check.
-        if not any(re.search(r"[+\-*/%²³×·÷^−–]", side.strip().lstrip("-−")) for side, _ in kept):
+        if not any(re.search(rf"[{_ARITH_OPS}]", side.strip().lstrip("-−")) for side, _ in kept):
             continue
         raw = " = ".join(side.strip() for side, _ in kept)
-        key = re.sub(r"\s+", "", raw)
+        key = re.sub(r"[\s,]+", "", raw)
         if key in seen:
             continue
         seen.add(key)
@@ -100,8 +118,12 @@ def arithmetic(text):
 
 def primality(text):
     out = []
-    for m in re.finditer(r"\b(\d{1,12})\s+is\s+(not\s+)?(?:an?\s+)?(prime|composite)\b", text, re.I):
-        n, negated, word = int(m.group(1)), bool(m.group(2)), m.group(3).lower()
+    pat = r"(?<![\w.,])(" + _NUM + r")\s+is\s+(not\s+)?(?:an?\s+)?(prime|composite)\b"
+    for m in re.finditer(pat, text, re.I):
+        digits = m.group(1).replace(",", "")
+        if len(digits) > 12:
+            continue
+        n, negated, word = int(digits), bool(m.group(2)), m.group(3).lower()
         claims_prime = (word == "prime") != negated
         if n < 2 and not claims_prime and word == "composite":
             continue
@@ -178,7 +200,6 @@ def strip_code(text: str) -> str:
 # and skipped (never refuted) when the numbers are out of the bounded range.
 # ---------------------------------------------------------------------------
 
-_NUM = r"\d{1,3}(?:,\d{3})+(?!\d)|\d+"          # 3,628,800 or 3628800
 _POW = r"\d{1,30}(?:\s*(?:\^|\*\*)\s*\d{1,12}|[²³])?"   # 7, 2^10, 2**10, 41²
 # A claim's subject must stand alone: "1 + 2 + 3 is divisible by 6" is not a claim about 3.
 _LEAD = r"(?<![\w.,^#])(?<![+\-*/^×·÷−–=]\s)(?<![+\-*/^×·÷−–=])"

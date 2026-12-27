@@ -98,11 +98,19 @@ for (const tab of document.querySelectorAll('nav button')) tab.onclick = () => {
 };
 
 /* ── chat ─────────────────────────────── */
-let history = [];
+let history = [], projectId = '', journal = [], scratch = [], scratchHistory = [];
+$('adaptive').checked = store.get('adaptive') === '1';
+$('adaptive').onchange = () => {
+  if ($('adaptive').checked) { $('protocol').checked = true; store.set('protocol','1'); }
+  store.set('adaptive',$('adaptive').checked ? '1' : '0');
+};
 $('protocol').checked = store.get('protocol') === '1';
 $('codeTool').checked = store.get('code') !== '0';
 $('codeTool').onchange = () => store.set('code', $('codeTool').checked ? '1' : '0');
-$('protocol').onchange = () => store.set('protocol', $('protocol').checked ? '1' : '0');
+$('protocol').onchange = () => {
+  if (!$('protocol').checked) { $('adaptive').checked = false; store.set('adaptive','0'); }
+  store.set('protocol', $('protocol').checked ? '1' : '0');
+};
 
 function el(tag, cls, text, parent) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; if (parent) parent.append(e); return e; }
 
@@ -249,7 +257,7 @@ function renderChecks(checks, col) {
 }
 
 const RUN_RE = /```[ \t]*(?:python|py)[ \t]+run[ \t]*\n[\s\S]*?(?:```|$)/gi;
-const proseOf = text => String(text || '').replace(RUN_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+const proseOf = text => String(text || '').replace(/^\[ran code\]$/gim,'[Unconfirmed model text]').replace(RUN_RE, '').replace(/\n{3,}/g, '\n\n').trim();
 
 function runCard(r, pending = false) {
   const card = document.createElement('div');
@@ -264,10 +272,16 @@ function runCard(r, pending = false) {
     el('pre', 'out', r.stdout || '(no output)', card);
     if (r.stderr && r.stderr.trim()) el('pre', 'err', r.stderr.trim(), card);
   }
+  const reuse = el('button','ghost','Reuse script',d);
+  reuse.onclick = () => {
+    $('tabChat').click();
+    $('prompt').value += '\nReview this Python script:\n```python\n'+r.code+'\n```'; grow(); $('prompt').focus();
+  };
   return card;
 }
 
-async function send() {
+async function send(resume = false) {
+  if(switching) return;
   if (chatId) { cancelled = true; window.lab.cancel(chatId); return; }
   const text = $('prompt').value.trim();
   if (!text) return;
@@ -319,7 +333,7 @@ async function send() {
     if (stick) $('log').scrollTop = $('log').scrollHeight; else $('jump').hidden = false;
   });
   try {
-    const r = await window.lab.request({action:'chat', stream:true, provider:p, messages:history, protocol:$('protocol').checked, code:useCode}, id);
+    const r = await window.lab.request({action:'chat', stream:true, provider:p, messages:projectId ? [history.at(-1)] : history, project:projectId, resume:resume===true, adaptive:$('adaptive').checked, protocol:$('protocol').checked, code:useCode}, id);
     if (thinkBox) { thinkBox.classList.add('done'); thinkBox.querySelector('.lbl').textContent = 'Reasoning · ' + (r.thinking || thought).length.toLocaleString() + ' chars'; if (r.text) thinkBox.open = false; }
     const reply = r.text || streamed;
     if (!reply.trim() && (r.thinking || thought)) {
@@ -347,25 +361,36 @@ async function send() {
     const tokens = (u.output_tokens ?? u.completion_tokens ?? u.eval_count);
     row.querySelector('.who .meta').textContent = r.model + ' · ' + r.seconds.toFixed(1) + 's' + (tokens != null ? ' · ' + tokens + ' tok' : '') + (r.runs ? ' · ' + r.runs + ' code run' + (r.runs > 1 ? 's' : '') : '') + (r.cancelled ? ' · stopped' : '') + (r.truncated ? ' · cut off at output limit' : '');
     renderChecks(r.checks, col);
+    el('p','muted', r.strategy.replaceAll("_"," ") + ' · ' + (r.inconclusive ? 'Inconclusive' : 'Individual checks only') + ' · See Evidence',col);
+    if (!projectId) { journal.push({question:text,result:r,status:'complete'}); drawLedger(); }
     if (stick) toBottom();
     if (r.state) gauges(r.state, r.model);
     $('usage').textContent = history.filter(t => t.role === 'user' && !t.content.startsWith('Results from running your code')).length + ' turns' + (r.checks && r.checks.length ? ' · ' + r.checks.length + ' claims checked' : '');
     status(labelOf(p.name) + ' · ' + p.model, 'ok');
     const phases = ['decompose','attack','verify','conclude'].filter(ph => new RegExp('\\b' + ph, 'i').test(reply));
-    if ($('protocol').checked || phases.length >= 3) lightPipeline(phases);
+    const ran = r.runs || r.checks?.length;
+    if ($('protocol').checked || phases.length >= 3)
+      lightPipeline(phases.filter(ph => (ph !== 'verify' || ran) && (ph !== 'conclude' || !r.inconclusive)));
   } catch (e) {
     history.pop(); row.remove();
     if (!streamed) { $('thread').lastChild?.remove(); $('prompt').value = text; grow(); }
     else { history.push({role:'user', content:text}, {role:'assistant', content:streamed}); addMessage('assistant', proseOf(streamed) || streamed, 'partial'); }
     if (cancelled) status('Stopped.', ''); else { addMessage('error', clean(e.message)); status(clean(e.message), 'err'); }
-  } finally { off(); chatId = null; setChatBusy(false); scanPipeline(false); $('prompt').focus(); }
+  } finally {
+    off();
+    if (projectId) {
+      try { await displayProject(projectId, true); } catch(e) { status(clean(e.message),'err'); }
+    }
+    chatId = null; setChatBusy(false); scanPipeline(false); $('prompt').focus(); }
 }
 
 $('send').onclick = send;
 $('prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
 function grow(){ const t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 240) + 'px'; }
 $('prompt').addEventListener('input', grow);
-$('clear').onclick = () => { if (chatId) return; history = []; $('thread').replaceChildren(); $('usage').textContent=''; lightPipeline([]); $('prompt').focus(); };
+$('clear').onclick = () => { if (chatId) return;
+  if (projectId) { displayProject('').catch(errorStatus); return; }
+  journal = []; drawLedger(); history = []; $('thread').replaceChildren(); $('usage').textContent=''; lightPipeline([]); $('prompt').focus(); };
 for (const chip of document.querySelectorAll('.chip')) chip.onclick = () => { $('prompt').value = chip.textContent; grow(); $('prompt').focus(); };
 
 /* ── protocol rail ────────────────────── */
@@ -421,7 +446,7 @@ $('run').onclick = async () => {
     const p = config(), r = config(true), condition = $('condition').value;
     if (!p.model) throw Error('Choose a proposer model in the top bar');
     if (r.name && !r.model) throw Error('Choose a reviewer model');
-    const req = {action:'run', provider:p, reviewer:r.name ? r : null, mode:$('mode').value, task:$('task').value,
+    const req = {action:'run', project:projectId, provider:p, reviewer:r.name ? r : null, mode:$('mode').value, task:$('task').value,
       word:$('word').value, letter:$('letter').value, budget:Number($('budget').value), fresh:condition === 'compare'};
     for (const adaptive of condition === 'compare' ? [false, true] : [condition === 'adaptive']) {
       if (labCancelled) break;
@@ -430,10 +455,120 @@ $('run').onclick = async () => {
       renderRun(await window.lab.request({...req, adaptive}, labId));
     }
     lightPipeline(['decompose','attack','verify','conclude']);
+    if(projectId && projectId===req.project) { journal=(await projectOp('open')).items; drawLedger(); }
     status(labCancelled ? 'Cancelled.' : 'Experiment finished. Open research results are not proof.', labCancelled ? '' : 'ok');
   } catch (e) { status(labCancelled ? 'Cancelled.' : clean(e.message), labCancelled ? '' : 'err'); }
   finally { labId = null; setLabBusy(false); scanPipeline(false); }
 };
+
+/* ── projects and the evidence ledger ── */
+const projectOp = (op, fields={}) => window.lab.request({action:'project', op, project:projectId, ...fields});
+const errorStatus = e => status(clean(e.message),'err');
+let switching = false;
+function drawLedger() {
+  const list = $('ledger'); list.replaceChildren();
+  el('h3','', 'Evidence ledger',list);
+  if (!journal.length) el('div','muted','Check a claim here or ask a question in Chat. Your evidence will appear here.',list);
+  for (const item of journal.slice().reverse()) {
+    const r = item.result, card = el('div','result',null,list);
+    el('strong','',item.question,card);
+    el('div','muted',[r.model,r.strategy?.replaceAll("_"," "),item.status].filter(Boolean).join(' · '),card);
+    for (const row of r.ledger || []) {
+      const entry = el('div','entry',null,card);
+      const kind = {'independently verified':'good','formally proven':'good',refuted:'bad',executed:'ran'}[row.status] || '';
+      el('small',kind,row.status.toUpperCase()+' · '+row.source,entry).title = row.id;
+      el('div','',row.claim,entry); el('p','',row.detail,entry);
+    }
+    for (const run of (r.segments || []).filter(s => s.type === 'run')) card.append(runCard(run));
+  }
+}
+function renderJournal(){
+  $('thread').replaceChildren();
+  for (const item of journal) {
+    addMessage('user',item.question);
+    const r = item.result;
+    const row = addMessage('assistant','',[r.model,r.strategy?.replaceAll("_"," "),item.status].filter(Boolean).join(' · '));
+    row.dataset.raw=r.text || '';
+    const col=row.querySelector('.body').parentElement;
+    col.querySelector('.body').remove();
+    const seen=new Set();
+    for (const s of r.segments?.length ? r.segments : [{type:'text',text:r.text || r.notice || ''}]) {
+      if (s.type==='run') col.append(runCard(s));
+      else if (s.type==='notice') el('p','notice',s.text,col);
+      else if (proseOf(s.text)) renderBody(proseOf(s.text),el('div','body',null,col),seen);
+    }
+    renderChecks(r.checks,col);
+    if (item.status==='paused'){
+      const b=el('button','secondary','Resume from checkpoint',col);
+      b.onclick=()=>{ if(chatId)return; $('prompt').value=item.question;send(true); };
+    }
+  }
+  $('usage').textContent=journal.length+' entries'; toBottom();
+}
+async function displayProject(id, afterRequest=false){
+  if ((chatId && !afterRequest) || switching) { $('projects').value=projectId; return; }
+  switching=true;
+  try {
+    const data = id ? await projectOp('open',{project:id}) : null;
+    if (!projectId) { scratch=journal; scratchHistory=history; }
+    projectId=id; journal=data?.items || scratch;
+    history=id ? [] : scratchHistory;
+    $('projects').value=id; store.set('project',id);
+    $('fork').disabled=!id;
+    $('deleteProject').hidden=$('projectActions').hidden=!id;
+    $('clear').textContent=id?'Leave':'Clear';
+    if(!afterRequest || journal.some(i=>i.status==='paused') || journal.length!==$('thread').querySelectorAll('.msg.user').length)
+      renderJournal();
+    drawLedger();
+  } finally {switching=false;}
+}
+async function projectList(id){
+  const projects=await projectOp('list');
+  $('projects').replaceChildren(new Option('Unsaved chat',''),...projects.map(p=>new Option(p.name,p.id)));
+  if(id && projects.some(p=>p.id===id)) await displayProject(id);
+  else if(projectId) await displayProject('');
+}
+$('projects').onchange=()=>displayProject($('projects').value).catch(errorStatus);
+for(const [button,op] of [['newProject','create'],['fork','fork']]) $(button).onclick=()=>{
+  if (chatId || switching) return;
+  const dialog=$('projectDialog');
+  $('projectTitle').textContent=op==='create'?'New project':'Branch current project';
+  $('projectName').value='';dialog.returnValue='';
+  dialog.onclose=async()=>{
+    if(dialog.returnValue!=='ok') return;
+    try{const p=await projectOp(op,{name:$('projectName').value});await projectList(p.id);$('tabChat').click();}
+    catch(e){errorStatus(e);}
+  };
+  dialog.showModal(); $('projectName').focus();
+};
+$('deleteProject').onclick=async()=>{
+  if(!chatId && projectId && confirm('Delete this project and its saved runs on this device?')){
+    try{await projectOp('delete');await projectList('');}catch(e){errorStatus(e);}
+  }
+};
+for (const format of ['md','json']) $(format).onclick=async()=>{
+  try {if(await window.lab.exportReport(projectId,format)) status('Report saved.','ok');}catch(e){errorStatus(e);}
+};
+const examples = {
+  python:['91 is prime. 7 × 8 = 56.','Enter arithmetic or number theory claims.'],
+  sympy:['[1,0,-1]','Integer coefficients, highest degree first.'],
+  spectrum:['[[0,1],[1,0]]','Enter a real symmetric integer matrix. Results are numerical.'],
+  networkx:['[[1,2],[2,3],[3,1]]','Enter a list of undirected edges.'],
+  z3:['[3,7,1]','Solve ax + by = c for integer x and y. Enter [a,b,c].'],
+  lean:['6 * 7 = 42','Prove a natural-number sum or product by decision in Lean 4.']
+};
+$('engine').onchange=()=>{const ex=examples[$('engine').value];$('mathInput').value=ex[0];$('engineNote').textContent=ex[1];};
+$('engine').onchange();
+$('compute').onclick=async()=>{
+  const question=$('mathInput').value, id=projectId;
+  $('compute').disabled=true;
+  try{
+    const result=await window.lab.request({action:'check',engine:$('engine').value,input:question,project:id});
+    if(id===projectId){journal.push({question,result,status:'complete'});drawLedger();$('ledger').scrollTop=0;}
+    $('engineInfo').textContent='Check complete · '+(id?'saved locally':'unsaved');
+  }catch(e){$('engineInfo').textContent=clean(e.message);}finally{$('compute').disabled=false;}
+};
+drawLedger();projectList(store.get('project')).catch(errorStatus);
 
 /* ── boot ─────────────────────────────── */
 discover(false, true);

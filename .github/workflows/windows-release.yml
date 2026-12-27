@@ -2,8 +2,8 @@ name: Windows release
 
 on:
   push:
-    branches: [main]
-    paths: ['.github/workflows/windows-release.yml', 'desktop/**', 'desktop_bridge.py', 'behavioral.py', 'runtime_v2.py', 'chat_checks.py', 'code_runner.py']
+    branches: [main, 'release/**']
+    paths: ['.github/workflows/windows-release.yml', 'desktop/**', 'desktop_bridge.py', 'behavioral.py', 'runtime_v2.py', 'chat_checks.py', 'code_runner.py', 'research.py', 'engines.py', 'requirements-math.txt']
     tags: ['v*']
   workflow_dispatch:
 
@@ -11,12 +11,12 @@ permissions:
   contents: write
 
 concurrency:
-  group: appendix-b-windows-preview
+  group: appendix-b-windows-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   windows-x64:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/heads/') || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -48,6 +48,13 @@ jobs:
           if (-not (Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')) { throw 'Electron Windows binary was not downloaded' }
           npm run check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install and exercise the bounded math engines
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: --no-cache-dir -r requirements-math.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from engines import check; print([check(e, x)['text'] for e,x in [('networkx','[[1,2]]'),('sympy','[1,0,-1]'),('z3','[3,7,1]'),('spectrum','[[1,0],[0,1]]')]])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble portable Windows application
         shell: pwsh
         run: |
@@ -68,7 +75,7 @@ jobs:
           foreach ($file in @('main.cjs','preload.cjs','index.html','renderer.js','README.md','icon.png','icon.ico')) {
             Copy-Item -LiteralPath "desktop/$file" -Destination $desktop
           }
-          foreach ($file in @('runtime_v2.py','behavioral.py','desktop_bridge.py','chat_checks.py','code_runner.py','README.md')) {
+          foreach ($file in @('runtime_v2.py','behavioral.py','desktop_bridge.py','chat_checks.py','code_runner.py','research.py','engines.py','README.md')) {
             Copy-Item -LiteralPath $file -Destination $appDir
           }
           @{name='appendix-b-desktop-lab'; productName='Appendix B'; version=$env:APP_VERSION; main='desktop/main.cjs'} | ConvertTo-Json | Set-Content (Join-Path $appDir 'package.json') -Encoding utf8
@@ -145,84 +152,30 @@ jobs:
         with:
           name: Appendix-B-Windows-x64
           path: ${{ runner.temp }}/release-assets/*
-      - name: Publish Windows release
+      - name: Attach tested Windows build to a matching release draft
+        if: startsWith(github.ref, 'refs/heads/release/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$($env:APP_VERSION)"
-          # Inside this @" "@ here-string a backtick is PowerShell's escape character: write ``code`` for `code`.
-          $notes = @"
-          ## Appendix B v$($env:APP_VERSION) — Models that check their work
-
-          **New in 0.9.0: negative controls in the verification harness**
-          - The letter-position experiment runs a known-wrong answer through the same verifier before accepting a candidate. Missing or unsuccessful controls leave the result inconclusive.
-          - Experiment traces record the control result and its evidence. Chat's Protocol mode continues to structure model replies, with independent claim checks shown below the reply.
-
-          **New in 0.8.0: number-theory checks**
-          - **Many more claims checked.** Besides arithmetic, primes, letter counts and Collatz steps, the ✓ / ✗ under a reply now covers gcd and lcm, factorials, binomials, φ(n), divisibility, congruences (``2^100 ≡ 2 (mod 7)``, computed with modular powers), perfect squares, cubes and powers, prime factorizations, divisor counts and sums, digit counts and sums, the nth prime, prime counts and Fibonacci numbers.
-          - **Plain text or LaTeX.** ``\binom{10}{3}``, ``\equiv``, ``\pmod{7}``, ``\times`` and ``\varphi`` are understood.
-          - **Careful, not noisy.** A number has to stand alone to be a claim, so "1 + 2 + 3 is divisible by 4" or "Run 3 has 4 divisors" are not read as claims about 3. Numbers beyond the checker's bounds are skipped, never marked ✗.
-
-          **New in 0.7.3**
-          - **Checks see through function notation.** A line like ``f(71) = 71² − 61 × 71 + 971 = 1681`` is now checked: parts Python can't evaluate are set aside and the rest of the equation is still verified.
-          - **Cleaner tracebacks on Windows.** When the model's code fails, it now sees only its own code in the error, not the runner's internal guard lines (Windows CRLF line endings broke the filter).
-          - README: a real session where the model caught and fixed a bug in its own checker, plus a runnable claim-check example.
-
-          **New in 0.7.2**
-          - **One protocol pass.** With Protocol and Code both on, the model runs code during VERIFY and continues from there, instead of restarting at DECOMPOSE after the results. Repeated phases are labelled *continued*.
-          - **Readable maths.** Models are asked for plain-text maths; LaTeX that slips through (\[ \], \( \), cases, \boxed, \frac, superscripts, arrows) is rendered as clean Unicode.
-          - **Smarter checks.** Collatz claims written in LaTeX (10{,}971 … 267 steps) are now checked, and nearby numbers are no longer mistaken for the claim.
-          - **New README** with real screenshots, runnable examples (``examples/``) and tests that keep them honest.
-
-          **New in 0.7.1: code running that models actually use**
-          - Code now runs through each provider's built-in **tool calling** (Ollama, OpenRouter, Anthropic, OpenAI). Models like Kimi were trained to call tools this way and ignored the old text convention: they said "I'll compute it" and stopped. Models that don't support tools fall back automatically to code blocks.
-          - **Automatic retries** on provider server errors (HTTP 500/502/503/504, 429 rate limits, dropped connections), with short backoff, before any text has streamed. Ollama Cloud's intermittent "Internal Server Error" no longer kills the reply.
-
-          **New in 0.7: models can run code**
-          - Turn on **Code** in the chat box and the model can write a Python block, have the app run it, read the output, and keep going: guess first, then verify with code instead of grinding through arithmetic by hand.
-          - Each run shows as a card in the reply: the code (collapsible), its output, and whether it succeeded.
-          - Runs are restricted: 15-second limit, no network, no process spawning, and file reads and writes only inside a throwaway temp folder, so code can't read your files and send them to a cloud model. This is a guard-rail, not a security sandbox; use models you trust.
-          - Up to 4 rounds of runs per reply. Collatz step-count claims are now checked independently too.
-
-          **New in 0.6.2: reasoning models fixed**
-          - **No more "empty model output"** with reasoning models such as DeepSeek v4 Pro, Kimi and gpt-oss on Ollama Cloud. Their reasoning now streams live in a collapsible **Reasoning** panel, followed by the answer.
-          - **Higher output limits** (32k tokens; 16k for Anthropic) so a model has room to reason and still answer.
-          - If a model only reasons and never answers, you see its reasoning plus a clear note, and your prompt goes back into the box so you can retry.
-          - Replies cut off at the output limit are labelled; old error cards clear when you send again.
-          - Switching providers no longer wipes your API key. Keys are remembered per provider for the session, in memory only.
-
-          **New in 0.6.1**
-          - **Scrolling fixed.** Only the conversation scrolls; the header, model picker and sidebar stay in place. A *Latest* button appears when you scroll up during a reply.
-          - **Readable replies.** Markdown renders properly (paragraphs, numbered and bulleted lists, bold, italics, headings, code blocks). Each protocol phase is its own colored card.
-          - **Chat polish.** Your messages are right-aligned bubbles; each model reply has a Copy button.
-
-          **New in 0.6**
-          - **Streaming replies.** One long-running substrate process replaces a fresh Python launch per request; text appears as the model writes it, and **Stop** cancels just that reply.
-          - **Chat and experiments run at the same time** (requests are handled concurrently by id).
-          - **Independent checks in chat.** Arithmetic, primality and letter-count claims in a reply are recomputed in Python and shown as ✓ / ✗ under the message. A model that writes 91 is prime gets caught.
-          - **Chat feeds the substrate.** Each checked claim updates that model's persistent state (surprise, strain, confidence…), shown in the side rail and kept across sessions.
-
-          Also includes 0.5: chat tab, live model dropdown, Protocol mode, redesigned interface, app icon.
-
-          **Install (Windows x64)**
-          Download and run ``Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe``. Python and Electron are bundled; nothing else to install.
-          Unsigned build: if SmartScreen warns, choose *More info → Run anyway*.
-
-          Providers: OpenAI, Anthropic, OpenRouter, Ollama Cloud, Ollama Local. Bring your own keys; keys stay in memory only.
-          Research software; model critique is not mathematical proof.
-
-          With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
-          "@
-          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-          $notes | Set-Content $notesFile -Encoding utf8
+          $draft = gh release view $tag --json isDraft,targetCommitish 2>$null | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$draft.isDraft -or $draft.targetCommitish -ne $env:GITHUB_REF_NAME) { exit 0 }
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_REF_NAME" --jq '.sha'
+          if ($head -ne $env:GITHUB_SHA) { exit 0 }
+          $assets = $env:APPENDIX_ASSETS
+          Rename-Item -LiteralPath "$assets/SHA256SUMS.txt" -NewName "SHA256SUMS-Windows.txt"
+          gh release upload $tag "$assets/Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe" "$assets/SHA256SUMS-Windows.txt" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish Windows release on main or a matching version tag
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$($env:APP_VERSION)"
+          if ($env:GITHUB_REF.StartsWith('refs/tags/') -and $env:GITHUB_REF_NAME -ne $tag) { throw 'Version mismatch' }
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            # Keep the published installer; only refresh the notes.
-            gh release edit $tag --repo $env:GITHUB_REPOSITORY --notes-file $notesFile
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Write-Host 'Release already exists; kept its assets and refreshed its notes.'
-            exit 0
-          }
-          gh release create $tag (Join-Path $env:APPENDIX_ASSETS "Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe") (Join-Path $env:APPENDIX_ASSETS 'SHA256SUMS.txt') --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Appendix B v$($env:APP_VERSION)" --notes-file $notesFile --latest
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          gh release create $tag (Join-Path $env:APPENDIX_ASSETS "Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe") (Join-Path $env:APPENDIX_ASSETS 'SHA256SUMS.txt') --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Appendix B v$($env:APP_VERSION)" --generate-notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
