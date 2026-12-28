@@ -159,6 +159,8 @@ if DEEP_VERIFY:
         self.assertEqual((local["verdict"], local["runs"]), ("inconclusive", 2))
         self.assertEqual(local["segments"][0]["assertions"][0]["passed"], 168)
         self.assertEqual(local["segments"][1]["stdout"], "full check\n")
+        self.assertNotIn("verification_error", local["segments"][1])
+        self.assertIn("Local checks passed", local["reason"])
         saved, human = self.reports(local)
         self.assertIn(original["run_id"], human)
         campaign.replay(json.loads(saved))
@@ -168,6 +170,8 @@ if DEEP_VERIFY:
         self.assertIn("Failed attempt", calls[0]["messages"][-1]["content"])
         self.assertEqual(retry["runs"], 2)
         self.assertEqual(retry["verdict"], "inconclusive")
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all("verification_error" not in s for s in retry["segments"]))
         self.assertTrue(any(e["kind"] == "repair_check" for e in retry["trace"]))
         campaign.replay(json.loads(retry["reports"]["json"]))
         for bad in ("assert True\nif DEEP_VERIFY: pass",

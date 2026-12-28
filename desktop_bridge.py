@@ -633,6 +633,9 @@ def execute_candidate(code, deep, trace, cancelled, save, repair=None):
             error = campaign.repair_check(result, repair)
             if not error and tier == repair["tier"]:
                 trace.record("repair_check", previous_run=repair["previous_run"], tier=tier)
+                # The original failure was retested on its own tier. The
+                # next pass still has the normal execution and evidence gates.
+                repair = None
         if not error and not cancelled() and (not paired or tier == "deep_verify"):
             if campaign.MARK in result["stdout"]:
                 trace.enter("VERIFY")
