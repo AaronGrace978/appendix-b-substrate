@@ -137,7 +137,10 @@ public class LabActivity extends Activity {
     }
     @Override protected void onDestroy(){ cancelled=true; queue.shutdownNow(); super.onDestroy(); }
     public boolean stopped(){return cancelled || isDestroyed();}
-    public String executePython(String source) throws InterruptedException {return new OfflineRunner(this).run(source);}
+    public String executePython(String source) throws InterruptedException {return executePython(source,15);}
+    public String executePython(String source,int seconds) throws InterruptedException {
+        return new OfflineRunner(this).run(source,seconds);
+    }
     public void delta(String chunk){
         buffer.append(chunk);
         long now=SystemClock.elapsedRealtime();
@@ -399,7 +402,7 @@ public class LabActivity extends Activity {
             });
         });
         LinearLayout d=card();text(d,"Research settings",19,INK,true);
-        text(d,"Tap the mode below the chat box to cycle Adaptive, Protocol and Standard. Python runs use an offline worker with a 15 s limit. A successful run does not certify a conclusion.",14,PALE,false);
+        text(d,"Tap the mode below the chat box to cycle Adaptive, Protocol and Standard. Offline Python probes get 15 seconds. Scripts using DEEP_VERIFY can run again for 90 seconds after a passing assertion. Successful execution alone cannot certify a conclusion.",14,PALE,false);
         if(!model.isEmpty())request(obj("action","state","provider",config()),r->{
             JSONObject state=(JSONObject)r;
             for(String k:new String[]{"curiosity","skepticism","confidence","resolve","strain","surprise","stagnation"}){

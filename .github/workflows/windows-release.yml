@@ -1,14 +1,14 @@
-name: Windows release
+name: Platform release
 
 on:
   push:
     branches: [main, 'release/**']
-    paths: ['.github/workflows/windows-release.yml', 'desktop/**', 'desktop_bridge.py', 'behavioral.py', 'runtime_v2.py', 'chat_checks.py', 'code_runner.py', 'research.py', 'engines.py', 'requirements-math.txt', 'appendix_b/**', 'pyproject.toml']
+    paths: ['.github/workflows/windows-release.yml', '.github/workflows/android.yml', 'android/**', 'CAMPAIGNS.md', 'desktop/**', 'desktop_bridge.py', 'behavioral.py', 'runtime_v2.py', 'chat_checks.py', 'code_runner.py', 'research.py', 'campaign.py', 'engines.py', 'requirements-math.txt', 'appendix_b/**', 'pyproject.toml']
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: appendix-b-windows-${{ github.ref }}
@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   windows-x64:
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/heads/') || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     timeout-minutes: 30
@@ -75,7 +77,7 @@ jobs:
           foreach ($file in @('main.cjs','preload.cjs','index.html','renderer.js','README.md','icon.png','icon.ico')) {
             Copy-Item -LiteralPath "desktop/$file" -Destination $desktop
           }
-          foreach ($file in @('runtime_v2.py','behavioral.py','desktop_bridge.py','chat_checks.py','code_runner.py','research.py','engines.py','README.md')) {
+          foreach ($file in @('runtime_v2.py','behavioral.py','desktop_bridge.py','chat_checks.py','code_runner.py','research.py','campaign.py','engines.py','README.md','CAMPAIGNS.md')) {
             Copy-Item -LiteralPath $file -Destination $appDir
           }
           $sdk = New-Item -ItemType Directory -Path (Join-Path $appDir 'appendix_b')
@@ -171,6 +173,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Verification failed' }
           appendix-b replay evidence.json
           if ($LASTEXITCODE -ne 0) { throw 'Replay failed' }
+          appendix-b-campaign --help
+          if ($LASTEXITCODE -ne 0) { throw 'Replay failed' }
           Pop-Location
           Get-ChildItem $out -File -Include *.exe,*.whl -Recurse | Sort-Object Name | ForEach-Object {
             (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
@@ -194,18 +198,76 @@ jobs:
           Rename-Item -LiteralPath "$assets/SHA256SUMS.txt" -NewName "SHA256SUMS-Windows.txt"
           gh release upload $tag "$assets/Appendix-B-Setup-v$($env:APP_VERSION)-win-x64.exe" "$assets/appendix_b-$($env:APP_VERSION)-py3-none-any.whl" "$assets/SHA256SUMS-Windows.txt" --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Publish Windows release on main or a matching version tag
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+
+  android:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/android.yml
+
+  portable:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux, arch: x64 }
+          - { runner: macos-15, platform: darwin, arch: universal }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bash desktop/package-portable.sh ${{ matrix.platform }} ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Appendix-B-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [windows-x64, android, portable]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Appendix-B-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: Android-unsigned
+          path: android-output
+      - name: Publish the tested commit and all platform assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v$($env:APP_VERSION)"
-          if ($env:GITHUB_REF.StartsWith('refs/tags/') -and $env:GITHUB_REF_NAME -ne $tag) { throw 'Version mismatch' }
-          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          $assets = (Get-ChildItem $env:APPENDIX_ASSETS -File).FullName
-          $notes = "releases/$tag.md"
-          $flags = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
-          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Appendix B v$($env:APP_VERSION)" @flags
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          set -euo pipefail
+          version=$(node -p "require('./desktop/package.json').version")
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+          else
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          cp android-output/*unsigned.apk "dist/Appendix-B-$tag-android-unsigned.apk"
+          (
+            cd dist
+            test -s "Appendix-B-Setup-$tag-win-x64.exe"
+            test -s "appendix_b-$version-py3-none-any.whl"
+            test -s "Appendix-B-$tag-linux-x64.tar.gz"
+            test -s "Appendix-B-$tag-macos-universal.zip"
+            test -s "Appendix-B-$tag-android-unsigned.apk"
+            sha256sum *.exe *.whl *.tar.gz *.zip *.apk > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          notes=(--generate-notes)
+          if test -f "releases/$tag.md"; then notes=(--notes-file "releases/$tag.md"); fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Appendix B $tag" "${notes[@]}"

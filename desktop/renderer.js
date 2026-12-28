@@ -15,11 +15,21 @@ $('provider').value = store.get('provider') || 'openai';
 $('about').onclick = () => window.lab.about();
 $('fallbackModel').value = store.get('fallbackModel') || '';
 $('fallbackModel').onchange = () => store.set('fallbackModel', $('fallbackModel').value.trim());
-$('useFallback').onchange = () => {
+function updateFallback() {
   const on = $('useFallback').checked;
   $('fallbackModel').disabled = !on;
-  $('fallbackSummary').textContent = 'Local fallback · ' + (on ? 'on' : 'off');
-  if (on) $('fallbackModel').focus();
+  const targets = [$('cloudFallback').value.trim() && 'cloud', on && 'local'].filter(Boolean);
+  $('fallbackSummary').textContent = 'Fallback · ' + (targets.join(' → ') || 'off');
+}
+function routing(p) {
+  const enabled = $('useFallback').checked && p.name !== 'ollama-local';
+  return {fallback_models:$('cloudFallback').value.trim(), enable_local_fallback:enabled,
+    fallback_model:enabled ? $('fallbackModel').value.trim() : null};
+}
+$('cloudFallback').oninput = updateFallback;
+$('useFallback').onchange = () => {
+  updateFallback();
+  if ($('useFallback').checked) $('fallbackModel').focus();
 };
 
 /* ── status ───────────────────────────── */
@@ -272,11 +282,13 @@ function runCard(r, pending = false) {
   const card = document.createElement('div');
   card.className = 'run ' + (pending ? 'pending' : r.ok ? 'ok' : 'fail');
   const h = el('div', 'run-h', null, card);
-  el('span', 'tag', 'PYTHON', h);
+  el('span', 'tag', r.tier === 'deep_verify' ? 'DEEP VERIFY' : r.tier === 'fast_probe' ? 'FAST PROBE' : 'PYTHON', h);
   el('span', '', pending ? 'running…' : 'ran in ' + r.seconds + 's', h);
   el('span', 'st', pending ? '●' : r.timed_out ? (r.stdout ? 'timed out · partial output' : 'timed out') : r.ok ? '✓ exit 0' : '✗ exit ' + r.exit, h);
   const d = el('details', '', null, card); el('summary', '', 'code', d);
   el('pre', '', (r.code || '').replace(/\n$/, ''), d);
+  if (r.stdout_sha256) el('pre', '', 'Stdout SHA-256\n'+r.stdout_sha256, d);
+  if (r.verification_error) el('p','notice',r.verification_error,card);
   if (!pending) {
     el('pre', 'out', r.stdout || '(no output)', card);
     if (r.stderr && r.stderr.trim()) el('pre', 'err', r.stderr.trim(), card);
@@ -306,8 +318,13 @@ async function send(resume = false) {
   const text = $('prompt').value.trim();
   if (!text) return;
   const p = config();
-  const fallbackModel = $('useFallback').checked && p.name !== 'ollama-local' ? $('fallbackModel').value.trim() : null;
-  if (fallbackModel === '') {
+  if ($('codeTool').checked && (!$('deepSeconds').checkValidity() || !$('deepSeconds').value)) {
+    $('deepSeconds').closest('details').open = true;
+    $('deepSeconds').focus();
+    return status('Choose a Deep Verify limit of 60–120 seconds.', 'err');
+  }
+  const route = routing(p);
+  if (route.fallback_model === '') {
     $('fallbackSettings').open = true;
     $('fallbackModel').focus();
     return status('Enter a local fallback model or switch fallback off.', 'err');
@@ -359,7 +376,8 @@ async function send(resume = false) {
     if (stick) $('log').scrollTop = $('log').scrollHeight; else $('jump').hidden = false;
   });
   try {
-    const r = await window.lab.request({action:'chat', stream:true, provider:p, fallback_model:fallbackModel,
+    const r = await window.lab.request({action:'chat', stream:true, provider:p, ...route,
+      deep_verify_timeout:$('deepSeconds').valueAsNumber,
       messages:projectId ? [history.at(-1)] : history, project:projectId, resume:resume===true,
       adaptive:$('adaptive').checked, protocol:$('protocol').checked, code:useCode}, id);
     if (thinkBox) { thinkBox.classList.add('done'); thinkBox.querySelector('.lbl').textContent = 'Reasoning · ' + (r.thinking || thought).length.toLocaleString() + ' chars'; if (r.text) thinkBox.open = false; }
@@ -463,7 +481,8 @@ function renderRun(x) {
     for (const ev of c.evidence) el('p', '', ev.source + ': ' + ev.detail, d);
   }
   const det = el('details', '', null, inner); el('summary', '', 'Observable trace and token usage', det);
-  el('pre', '', JSON.stringify({events:x.events, usage:x.usage}, null, 2), det);
+  el('pre', '', JSON.stringify({trace:x.trace, events:x.events, usage:x.usage}, null, 2), det);
+  saveRunButton(inner, r.task, x);
   gauges(x.state);
 }
 
@@ -474,7 +493,7 @@ $('run').onclick = async () => {
     const p = config(), r = config(true), condition = $('condition').value;
     if (!p.model) throw Error('Choose a proposer model in the top bar');
     if (r.name && !r.model) throw Error('Choose a reviewer model');
-    const req = {action:'run', project:projectId, provider:p, reviewer:r.name ? r : null, mode:$('mode').value, task:$('task').value,
+    const req = {action:'run', project:projectId, provider:p, ...routing(p), reviewer:r.name ? r : null, mode:$('mode').value, task:$('task').value,
       word:$('word').value, letter:$('letter').value, budget:Number($('budget').value), fresh:condition === 'compare'};
     for (const adaptive of condition === 'compare' ? [false, true] : [condition === 'adaptive']) {
       if (labCancelled) break;
@@ -492,6 +511,14 @@ $('run').onclick = async () => {
 /* ── projects and the evidence ledger ── */
 const projectOp = (op, fields={}) => window.lab.request({action:'project', op, project:projectId, ...fields});
 const errorStatus = e => status(clean(e.message),'err');
+function saveRunButton(parent, question, run) {
+  el('button','secondary','Save run · JSON + Markdown',parent).onclick = async () => {
+    try {
+      const {thinking, reports, ...result} = run;
+      if (await window.lab.exportRun(question, result)) status('Saved both evidence reports.', 'ok');
+    } catch(e) { errorStatus(e); }
+  };
+}
 let switching = false;
 function drawLedger() {
   const list = $('ledger'); list.replaceChildren();
@@ -511,6 +538,13 @@ function drawLedger() {
     const r = item.result, card = el('div','result',null,list);
     el('strong','',item.question,card);
     el('div','muted',[r.model,r.strategy?.replaceAll("_"," "),item.status].filter(Boolean).join(' · '),card);
+    if (r.trace && r.verdict) {
+      el('p','muted',r.verdict.toUpperCase()+' · '+r.reason,card);
+      const detail = el('details','details',null,card);
+      el('summary','','Run trace',detail);
+      el('pre','',JSON.stringify(r.trace,null,2),detail);
+      saveRunButton(card, item.question, r);
+    }
     for (const row of r.ledger || []) {
       const entry = el('div','entry',null,card);
       const kind = {'independently verified':'good','formally proven':'good',refuted:'bad',executed:'ran'}[row.status] || '';
@@ -572,6 +606,7 @@ function renderJournal(){
       else if (proseOf(s.text)) renderBody(proseOf(s.text),el('div','body',null,col),seen);
     }
     renderChecks(r.checks,col);
+    if (r.verdict) el('p','muted',r.verdict.toUpperCase()+' · '+r.reason,col);
     offerContinuation(col,r);
     if (item.status==='paused'){
       const b=el('button','secondary','Resume from checkpoint',col);
@@ -714,5 +749,20 @@ $('compute').onclick = () => runCheck(loadedReport);
 drawLedger();projectList(store.get('project')).catch(errorStatus);
 
 /* ── boot ─────────────────────────────── */
-discover(false, true);
+async function startChat() {
+  try {
+    const settings = await window.lab.request({action:'campaign_settings'});
+    if (settings.primary) {
+      lastProvider = $('provider').value = settings.primary.name;
+      fillModels('modelSelect','model',[],settings.primary.model);
+    }
+    $('cloudFallback').value = settings.cloud;
+    $('useFallback').checked = !!settings.local;
+    if (settings.local) $('fallbackModel').value = settings.local;
+    $('deepSeconds').value = settings.seconds;
+    updateFallback();
+    await discover(false, true);
+  } catch(e) { errorStatus(e); }
+}
+startChat();
 $('prompt').focus();

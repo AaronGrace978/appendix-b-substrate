@@ -248,7 +248,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
 </head>
 <body>
 <aside>
-  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.1.0</small></div></div>
+  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.2.0</small></div></div>
   <nav role="tablist">
     <button role="tab" id="tabChat" aria-selected="true" data-view="chatView"><i></i>Chat</button>
     <button role="tab" id="tabEvidence" aria-selected="false" data-view="evidenceView"><i></i>Evidence</button>
@@ -275,10 +275,17 @@ aside{gap:18px} .credit{padding-bottom:10px}
     <div class="gauges" id="gauges"><div class="muted">Run an experiment to populate the continuous state variables.</div></div>
   </div>
   <details id="fallbackSettings">
-    <summary id="fallbackSummary">Local fallback · off</summary>
-    <label class="toggle"><input type="checkbox" id="useFallback">Enable for this session</label>
+    <summary id="fallbackSummary">Fallback · off</summary>
+    <label class="f"><span>Cloud backups in order</span><input type="text" id="cloudFallback" placeholder="provider:model, …" maxlength="1024"></label>
+    <div class="muted">Chat and open research can send history and results to each backup. Set each provider’s API key in the environment. Charges may apply.</div>
+    <label class="toggle"><input type="checkbox" id="useFallback">Allow local fallback</label>
     <label class="f"><span>Ollama Local model</span><input type="text" id="fallbackModel" placeholder="e.g. qwen3:8b" maxlength="160" disabled></label>
-    <div class="muted">After a rate limit or server error, Chat can send the conversation and tool results to your local Ollama server. The next turn starts with the selected provider.</div>
+    <div class="muted">Ollama Local is last. Each turn starts with the selected provider.</div>
+  </details>
+  <details>
+    <summary>Python budgets</summary>
+    <label class="f"><span>Deep Verify · 60–120 seconds</span><input type="number" id="deepSeconds" min="60" max="120" step="1" value="90"></label>
+    <div class="muted">Fast probes get 15 seconds. Scripts using DEEP_VERIFY run again only after a successful assertion.</div>
   </details>
   <div class="credit"><button id="about" class="ghost">About Appendix B</button><br>BostonAI.io · With credit to DinoClaw</div>
 </aside>
@@ -314,7 +321,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
         <textarea id="prompt" rows="1" placeholder="Message the model…"></textarea>
         <div class="tools">
           <label class="toggle" title="Wrap replies in the Appendix B protocol"><input type="checkbox" id="protocol">Protocol</label>
-          <label class="toggle" title="Let the model run Python to compute and verify (restricted: no network, no access to your files, 15 s limit)"><input type="checkbox" id="codeTool">Code</label>
+          <label class="toggle" title="Restricted Python with a 15 s probe and gated Deep Verify"><input type="checkbox" id="codeTool">Code</label>
           <label class="toggle" title="Use substrate state to choose strategies and revisit failed checks"><input type="checkbox" id="adaptive">Adaptive</label>
           <button class="ghost" id="clear" type="button">Clear</button>
           <button class="send" id="send" type="button">Send <span class="mono" style="opacity:.6">↵</span></button>

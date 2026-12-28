@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
+import campaign
 from behavioral import Strategy
 from runtime_v2 import claim_id
 
@@ -49,6 +50,15 @@ def ledger(task, text, runs, checks, blocked):
         detail = "Exit 0. Output alone does not establish a claim." if run["ok"] else (
             "Timed out" if run["timed_out"] else "Execution failed")
         add(f"Python run {i}", "executed" if run["ok"] else "inconclusive", detail, "runner")
+        for fact in run.get("findings", []):
+            if fact["kind"] == "residue":
+                scope = f"residues {fact['residues']} modulo {fact['modulus']}"
+            elif fact["kind"] == "counterexample":
+                scope = f"counterexample at n = {fact['witness']['n']}"
+            else:
+                scope = f"{fact['lower']} ≤ n ≤ {fact['upper']}"
+            add(f"{fact['claim']} · {scope}", "refuted" if fact["kind"] == "counterexample"
+                else "independently verified", "Both methods agree within the displayed scope.", "Python + SQLite")
     for check in checks:
         status = {"supported": "independently verified", "refuted": "refuted"}.get(check["verdict"], "inconclusive")
         add(check["claim"], status, check["detail"], check["kind"])
@@ -60,6 +70,8 @@ def ledger(task, text, runs, checks, blocked):
                     r.update(status="inconclusive", detail="Conflicting evidence. " + r["detail"])
     prose = re.sub(r"```.*?(?:```|$)", "", text, flags=re.S)
     claims = re.findall(r"(?im)^[* \t]*(?:claim|hypothesis)\s*:\s*([^\n]+)", prose)
+    if len(claims) > 16:
+        blocked = True
     for claim in claims[:16]:
         if not any(r["claim"] == claim.strip() for r in rows):
             add(claim.strip()[:1200], "proposed", "No matching independent check.", "model")
@@ -120,12 +132,20 @@ class Projects:
             info = self.lookup(db, pid)
             if op == "delete":
                 db.execute("DELETE FROM projects WHERE id=?", (pid,))
+                folder = self.path.parent / "reports" / pid
+                if folder.is_dir() and re.fullmatch("[0-9a-f]{32}", pid):
+                    for path in folder.iterdir():
+                        if re.fullmatch(r"[0-9a-f]{32}\.(?:json|md)(?:\.tmp)?", path.name):
+                            path.unlink()
+                    if not any(folder.iterdir()):
+                        folder.rmdir()
                 return True
             if op not in ("create", "fork", "open", "export"):
                 raise ValueError("Unknown project operation")
             rows = db.execute("SELECT * FROM journal WHERE project=? ORDER BY seq", (pid,))
             info["items"] = [dict(seq=r["seq"], question=r["question"], status=r["status"],
                                   result=json.loads(r["payload"])) for r in rows]
+            info["campaign"] = campaign.findings(info["items"])
             if op == "export":
                 return markdown(info) if req.get("format") == "md" else json.dumps(info, indent=2, ensure_ascii=False)
             # Earlier builds saved an exhausted tool request as complete. Offer
@@ -149,7 +169,8 @@ class Projects:
         # Allow-list persisted fields. Never serialize provider config, keys or reasoning streams.
         fields = ("text", "model", "provider", "seconds", "usage", "runs", "ledger", "segments",
                   "checks", "strategy", "truncated", "notice", "recovered", "turns", "state", "condition",
-                  "engine", "report", "comparison", "fallback")
+                  "engine", "report", "comparison", "fallback", "failovers", "trace", "run_id",
+                  "versions", "inconclusive", "verdict", "reason", "findings", "dual_check", "resumed_from", "events")
         payload = json.dumps({k: data[k] for k in fields if k in data}, ensure_ascii=False)
         with closing(self.connect()) as db, db:
             db.execute("UPDATE projects SET updated=? WHERE id=?", (time.time(), pid))
@@ -165,6 +186,9 @@ def markdown(project):
     for item in project["items"]:
         r = item["result"]
         out += ["## " + item["question"], " · ".join(filter(None, [item["status"], r.get("model"), r.get("strategy")]))]
+        if r.get("trace") and r.get("verdict"):
+            out.append(campaign.markdown(campaign.report(item["question"], r)))
+            continue
         for s in r.get("segments", []):
             if s["type"] == "run":
                 for label, value in (("python", s["code"]), ("text", s["stdout"] + "\n" + s["stderr"])):
@@ -202,14 +226,22 @@ def project_chat(req, directory, call, on_tool):
     for i in items:
         if i["status"] == "complete" and i["result"].get("turns"):
             messages += [dict(role="user", content=i["question"]), *i["result"]["turns"]]
-    pending = dict(model=req["provider"]["model"], provider=req["provider"]["name"], segments=[])
-    if resume:
-        pending["segments"] = [s for s in resume["result"]["segments"] if s["type"] == "run"]
+    previous = resume["result"] if resume else {}
+    prior = [s for s in previous.get("segments", []) if s["type"] == "run"]
+    prior_text = "\n\n".join(s["text"] for s in previous.get("segments", []) if s["type"] == "text")
+    trace = campaign.Trace()
+    pending = dict(model=req["provider"]["model"], provider=req["provider"]["name"], segments=list(prior),
+                   run_id=trace.run_id, trace=trace.events, versions=campaign.versions())
+    if prior_text:
+        pending["segments"].insert(0, dict(type="text", text=prior_text))
     seq = store.save(pid, prompt, pending, "paused", resume["seq"] if resume else None)
-    prior = list(pending["segments"])
+
+    def persist(event):
+        if event["kind"] == "failover":
+            store.save(pid, prompt, pending, "paused", seq)
+    trace.emit = persist
 
     def checkpoint(run):
-        pending["segments"].append({"type": "run", **run})
         store.save(pid, prompt, pending, "paused", seq)
         on_tool(run)
 
@@ -219,7 +251,10 @@ def project_chat(req, directory, call, on_tool):
         while messages and (messages[0]["role"] != "user" or messages[0].get("feedback")):
             messages.pop(0)
     messages.append(dict(role="user", content=prompt))
-    r = call({**req, "messages": messages, "_prior": prior}, checkpoint)
+    r = call({**req, "messages": messages, "_prior": prior, "_prior_text": prior_text,
+              "_resumed_from": previous.get("run_id"), "_facts": project["campaign"],
+              "_trace": trace, "_segments": pending["segments"]}, checkpoint)
     status = "paused" if r["cancelled"] or r.get("incomplete") or r.get("truncated") or not r["text"] else "complete"
     store.save(pid, prompt, r, status, seq)
+    campaign.export(store.path.parent / "reports" / pid, prompt, r)
     return r

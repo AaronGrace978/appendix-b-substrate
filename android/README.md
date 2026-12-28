@@ -1,6 +1,6 @@
 # Appendix B for Android
 
-The native phone client supports Android 8 and later on 64-bit ARM and x86 devices. Use a current Android System WebView. Install the signed APK from [Releases](https://github.com/AaronGrace978/appendix-b-substrate/releases) after checking its SHA-256 digest. Android may ask you to allow installation from your download app. You can revoke that permission afterwards.
+The native phone client supports Android 8 and later on 64-bit ARM and x86 devices. Use a current Android System WebView. The v1.2.0 APK is unsigned and must be signed before installation. For the earlier installable client, use the [signed v1.0.3 APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) after checking its SHA-256 digest. Android may ask you to allow installation from your download app. You can revoke that permission afterwards.
 
 ## First session
 
@@ -9,7 +9,7 @@ The native phone client supports Android 8 and later on 64-bit ARM and x86 devic
 3. Choose a starter in Chat or type a question. Tap **Adaptive** to cycle through the adaptive, fixed Protocol and standard modes. Python can be turned off independently. Only tap Send when you are ready to share the current conversation with the provider.
 4. **Projects** creates or branches a local notebook. Save Markdown or JSON using the system document picker. **Evidence** shows per-claim findings, including inconclusive claims. A paused turn can be resumed after changing providers or replenishing a quota.
 
-The phone runs the trusted bridge in Chaquopy. Model Python runs separately in a fresh WebView worker using packaged Pyodide. The worker receives the snippet only. File access, external loads and content access are disabled. Worker startup counts against 15 seconds. The worker has no JavaScript-to-Java bridge. WASM Python and desktop CPython support different subsets of the standard library. Treat all generated code as untrusted. Successful execution alone cannot certify the result.
+The phone runs the trusted bridge in Chaquopy. Model Python runs separately in a fresh WebView worker using packaged Pyodide. The worker receives the snippet only. File access, external loads and content access are disabled. Worker startup counts toward the 15-second probe budget. In v1.2.0, a script reading `DEEP_VERIFY` can earn a second pass of 90 seconds after successful assertions. The same [campaign records](../CAMPAIGNS.md) and evidence exports are available through projects. The worker has no JavaScript-to-Java bridge. WASM Python and desktop CPython support different subsets of the standard library. Treat all generated code as untrusted. Successful execution alone cannot certify the result.
 
 Source builds from 1.1.0 also have **Integer property** in Lab. Check up to 10,000 integers offline with Python and SQLite. Use Evidence to replay the result or export a check or report for the desktop app and CLI. The signed 1.0.3 APK predates these additions.
 

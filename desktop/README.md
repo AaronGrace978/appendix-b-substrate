@@ -1,4 +1,4 @@
-# Appendix B 1.1 · Windows desktop lab
+# Appendix B 1.2 · Desktop lab
 
 ## Research tools
 
@@ -14,11 +14,13 @@ The Windows installer includes SymPy, NumPy, SciPy, NetworkX and Z3 for the fixe
 
 For the optional formal check, install Lean 4 and set `APPENDIX_B_LEAN` to the full path of a trusted `lean` executable. Restart the app. Try `6 * 7 = 42` or `n * (n + 1) = n^2 + n` in Evidence. A proof containing n ranges over all natural numbers.
 
-## Local fallback
+## Campaign settings
 
-Open **Local fallback** in the sidebar. Switch it on for the session and enter an installed model ID from `ollama list`. Only the model name is remembered between sessions. Start a trusted Ollama service at `127.0.0.1:11434`. The fallback uses a direct connection with redirects disabled. It checks model information and rejects known cloud tags and remote aliases. You must trust the local service and its model configuration.
+Open **Fallback** to list cloud backups in order, for example `openrouter:org/model,anthropic:model-id`. Each cloud provider needs its own credentials. Set **Allow local fallback** to add a trusted installed model on `127.0.0.1:11434`. The direct connection disables proxies and redirects and checks for remote aliases. The setting is off by default. The backups you enable receive earlier messages, scripts and results. A local primary stays local. Comparisons stay on their configured model.
 
-Desktop Chat can switch once per turn, following normal retries for HTTP 429, 500, 502, 503, 504 or 529 before a response starts. It sends the conversation and execution results to the local model. Provider credentials, private reasoning and provider-specific tool IDs stay out of the fallback context. It preserves remaining rounds and uses explicit Python run blocks if Code is on. Review the notice and actual model in the reply. A subsequent user turn returns to the original provider, including project context. Select Ollama Local as the main provider to stay local. Experiments and benchmark comparisons keep their configured models.
+**Python budgets** sets Deep Verify to 60–120 seconds. A 15-second probe must pass live assertions on the same source before the longer run. **Evidence** shows the controller trace and exports both JSON and Markdown. The [campaign guide](../CAMPAIGNS.md) describes the checkpoint format, privacy, environment settings and replay.
+
+Windows bundles Python. Linux and macOS require Python 3.10+ on the machine. Use `APPENDIX_B_PYTHON` for a non-default interpreter. macOS downloads are ad hoc signed without Apple notarization.
 
 ## Running from source
 
@@ -68,7 +70,7 @@ the provider's catalog; pick **Custom model ID…** to type one. **Protocol** pr
 prompt that asks the model to answer as DECOMPOSE / ATTACK / VERIFY / CONCLUDE; the headings
 are badged in the reply. This is a prompting aid, not verification.
 
-## Windows release
+## Platform release
 
 Pushing to `main` builds a Windows x64 installer (Electron + private Python runtime), installs it
 silently on the CI runner, launch-checks it, and publishes it as release `v<version>` using the

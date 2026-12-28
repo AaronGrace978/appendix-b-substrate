@@ -13,7 +13,8 @@ function pythonExecutable() {
 
 /* One long-lived Python substrate process, JSON lines with request ids.
    Requests run concurrently; chat replies stream as {id, delta} lines. */
-const ACTIONS = ['models', 'run', 'chat', 'state', 'ping', 'project', 'check', 'load_check'];
+const ACTIONS = ['models', 'run', 'chat', 'state', 'ping', 'project', 'check', 'load_check',
+  'campaign_settings', 'format_run'];
 const pending = new Map();
 let child = null, buffer = '', nextId = 1;
 
@@ -53,7 +54,9 @@ function bridge(req, id = nextId++) {
   if (!req || !ACTIONS.includes(req.action)) return Promise.reject(Error('Invalid action'));
   return new Promise((resolve, reject) => {
     const proc = startBridge();
-    const timer = setTimeout(() => cancel(id, true), 25 * 60 * 1000);
+    // Keep the original provider allowance even at four rounds of three deep passes.
+    const pythonSeconds = req.action === 'chat' && req.code ? 12 * Math.min(120, Number(req.deep_verify_timeout) || 90) : 0;
+    const timer = setTimeout(() => cancel(id, true), (25 * 60 + pythonSeconds) * 1000);
     pending.set(id, {resolve, reject, timer, action: req.action});
     proc.stdin.write(JSON.stringify({...req, id}) + '\n');
   });
@@ -116,6 +119,15 @@ app.whenReady().then(async () => {
     return true;
   });
   ipcMain.handle('lab:request', (e, req, id) => { if (!trusted(e)) throw Error('Invalid sender'); return bridge(req, Number.isInteger(id) ? id : undefined); });
+  ipcMain.handle('lab:exportRun', async (e, question, result) => {
+    if (!trusted(e) || !/^[0-9a-f]{32}$/.test(result?.run_id)) throw Error('Invalid run');
+    const out = await dialog.showOpenDialog(win, {title:'Save JSON and Markdown evidence', properties:['openDirectory', 'createDirectory']});
+    if (out.canceled) return false;
+    const files = await bridge({action:'format_run', question, result});
+    const base = path.join(out.filePaths[0], 'Appendix-B-' + result.run_id);
+    for (const ext of ['json','md']) await fs.promises.writeFile(base+'.'+ext, files[ext], {encoding:'utf8', flag:'wx'});
+    return true;
+  });
   ipcMain.handle('lab:export', async (e, project, format) => {
     if (!trusted(e) || !['md','json'].includes(format)) throw Error('Invalid export');
     const out = await dialog.showSaveDialog(win, {defaultPath:'Appendix-B.' + format,

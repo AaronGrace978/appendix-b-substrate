@@ -16,9 +16,11 @@ Repository = "https://github.com/AaronGrace978/appendix-b-substrate"
 
 [project.scripts]
 appendix-b = "appendix_b.__main__:main"
+appendix-b-campaign = "campaign:main"
 
 [tool.setuptools]
 packages = ["appendix_b"]
+py-modules = ["behavioral", "campaign", "chat_checks", "code_runner", "desktop_bridge", "engines", "research", "runtime_v2"]
 
 [tool.setuptools.dynamic]
 version = {attr = "appendix_b.__version__"}

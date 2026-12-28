@@ -11,7 +11,7 @@ import subprocess
 from . import lean, predicates
 
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 CHECK = "appendix-b/check/v1"
 REPORT = "appendix-b/report/v1"
 _FIELDS = {"schema", "claim", "lower", "upper", "negative_control", "expected", "assumptions", "require_lean"}
