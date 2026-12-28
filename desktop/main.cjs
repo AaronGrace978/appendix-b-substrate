@@ -14,7 +14,7 @@ function pythonExecutable() {
 /* One long-lived Python substrate process, JSON lines with request ids.
    Requests run concurrently; chat replies stream as {id, delta} lines. */
 const ACTIONS = ['models', 'run', 'chat', 'state', 'ping', 'project', 'check', 'load_check',
-  'campaign_settings', 'format_run'];
+  'campaign_settings', 'format_run', 'recheck'];
 const pending = new Map();
 let child = null, buffer = '', nextId = 1;
 
@@ -102,7 +102,7 @@ app.whenReady().then(async () => {
     const handle = await fs.promises.open(file.filePaths[0], 'r');
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > 65536) throw Error('Choose a JSON file up to 64 KiB.');
+      if (!stat.isFile() || stat.size > 2000000) throw Error('Choose a JSON file up to 2 MB.');
       const input = (await handle.readFile('utf8')).replace(/^\uFEFF/, '');
       return await bridge({action:'load_check', input});
     } finally { await handle.close(); }

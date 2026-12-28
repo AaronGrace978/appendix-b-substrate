@@ -194,6 +194,60 @@ def answers_task(task, checks):
     return question.replace(" ", "") == checks[0]["claim"].replace(" ", "")
 
 
+def _tests(code):
+    return {(n.lineno, n.col_offset): ast.unparse(n.test)
+            for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Assert)}
+
+
+def repair_context(doc):
+    """Extract an untrusted debugging example. Never execute or import its evidence."""
+    try:
+        if (doc["schema"] != SCHEMA or doc["verdict"] != "inconclusive"
+                or not re.fullmatch("[a-f0-9]{32}", doc["run_id"])
+                or not isinstance(doc["task"], str) or not 0 < len(doc["task"].strip()) <= 100000):
+            raise ValueError
+        script = doc["scripts"][-1]
+        code, tier = script["code"], script["tier"]
+        if (not isinstance(code, str) or not 0 < len(code) <= 50000 or script["ok"] is not False
+                or tier not in ("fast_probe", "deep_verify") or not isinstance(script["stderr"], str)):
+            raise ValueError
+        tests = _tests(code)
+        required = []
+        for row in script["assertions"]:
+            if not row["failed"]:
+                continue
+            if not all(type(row[k]) is int and row[k] >= 0 for k in ("passed", "failed", "line", "column")):
+                raise ValueError
+            required.append(dict(test=tests[row["line"], row["column"]], line=row["line"],
+                                 minimum=row["passed"] + row["failed"]))
+        if not required:
+            raise ValueError
+        gate = dict(previous_run=doc["run_id"], previous_code_sha256=digest(code), tier=tier,
+                    paired=wants_deep(code), required=required)
+        return dict(gate=gate, task=doc["task"].strip(), code=code, stderr=script["stderr"][:20000])
+    except (KeyError, IndexError, TypeError, ValueError, SyntaxError, RecursionError, AttributeError) as exc:
+        raise ValueError("Choose an Inconclusive campaign report with a recorded failed assertion.") from exc
+
+
+def repair_check(run, gate):
+    """Require the actual failing tests to execute again, even if lines move."""
+    if gate["paired"] and not wants_deep(run["code"]):
+        return "Repair removed the Deep Verify pass."
+    if run["tier"] != gate["tier"]:
+        return "" if gate["tier"] == "deep_verify" and wants_deep(run["code"]) else "Wrong repair tier."
+    tests = _tests(run["code"])
+    passed = {}
+    for a in run["assertions"]:
+        key = tests.get((a["line"], a["column"]))
+        passed.setdefault(key, []).append(a["passed"])
+    for item in sorted(gate["required"], key=lambda r: -r["minimum"]):
+        options = passed.get(item["test"], [])
+        if not options or max(options) < item["minimum"]:
+            return f"Repair did not rerun the failed assertion from line {item['line']} enough times."
+        options.remove(max(options))
+    return ""
+
+
 def checked_run(run, *, paired=False):
     """Reject partial, failed and unobserved checks before promotion or reuse."""
     assertions = run.get("assertions", [])
@@ -224,6 +278,9 @@ def markdown(doc):
     phases = [e["phase"] for e in doc["trace"] if e["kind"] == "transition"]
     out = ["# Appendix B evidence", f"**{doc['verdict'].capitalize()}** · {doc['reason']}",
            block("text", doc["task"]), " → ".join(phases), f"Run `{doc['run_id']}`"]
+    for e in doc["trace"]:
+        if e["kind"] == "repair":
+            out.append(f"Repair of `{e['previous_run']}`. The original verdict is unchanged.")
     facts = [f for s in doc["scripts"] for f in s.get("findings", [])]
     if facts:
         out += ["## Independently checked records", "Python and SQLite agreed on each predicate and rejected its control."]
@@ -285,6 +342,7 @@ def replay(doc):
     if not doc["scripts"] and not doc.get("checks"):
         raise ValueError("No recorded computation to reproduce.")
     previous = None
+    repair = next((e for e in events if e["kind"] == "repair"), None)
     for i, script in enumerate(doc["scripts"], 1):
         code, tier = script["code"], script["tier"]
         if tier == "deep_verify":
@@ -299,6 +357,13 @@ def replay(doc):
         for key in ("stdout_sha256", "stdout", "assertions", "ok", "exit", "timed_out"):
             if actual[key] != script[key]:
                 raise ValueError(f"Script {i} changed field {key}")
+        if repair:
+            error = checked_run(actual, paired=wants_deep(code)) or repair_check(actual, repair)
+            if error and (i < len(doc["scripts"]) or doc["verdict"] != "inconclusive"
+                          or script.get("verification_error") != error or script.get("findings")):
+                raise ValueError("Repair gate failed.")
+            if tier == repair["tier"]:
+                repair = None
         if script.get("findings"):
             fresh = verify_output(actual["stdout"])
             def stable(finding):
@@ -313,7 +378,7 @@ def replay(doc):
         raise ValueError("Dual evaluation changed.")
     if doc["verdict"] == "supported":
         dual = dual_arithmetic(doc["text"], doc["checks"])
-        if (not dual or dual["verdict"] != "supported" or not answers_task(doc["task"], doc["checks"])
+        if (repair or not dual or dual["verdict"] != "supported" or not answers_task(doc["task"], doc["checks"])
                 or any(checked_run(s, paired=wants_deep(s["code"])) for s in doc["scripts"])
                 or any(e.get("remaining") == 0 for e in events if e["kind"] == "post_check")):
             raise ValueError("The task does not have complete support.")

@@ -122,6 +122,95 @@ class CampaignTests(unittest.TestCase):
                 self.assertIn("verification_error", json.loads(self.reports(r)[0])["scripts"][-1])
         self.assertEqual(self.db.action(dict(op="open", project=self.pid))["campaign"], [])
 
+    def test_repair_diagnoses_first_input_and_preserves_original(self):
+        broken = """def divisible(q, vals):
+    row = vals[:]
+    for j in range(len(row)):
+        if row[0] % q: return False
+        if j+1 < len(row):
+            row = [b-a for a,b in zip(row,row[1:])]
+    return True
+for q in range(1,25):
+    for coeff in range(-3,4):
+        vals = [coeff*(t*t-t) for t in range(3)]
+        assert divisible(q, vals) == all(coeff*(t*t-t)%q==0 for t in range(80))
+if DEEP_VERIFY:
+    assert not divisible(3, [0,0,-4])
+    print("full check")
+"""
+        original, calls = self.ask(ollama(code=broken))
+        self.assertEqual((len(calls), original["runs"], original["verdict"]), (1, 1, "inconclusive"))
+        raw, md = self.reports(original)
+        report = json.loads(raw)
+        run = report["scripts"][0]
+        self.assertEqual(run["assertions"][0]["passed"], 15)
+        for arg in ("q=3", "coeff=-2", "vals=[0, 0, -4]"):
+            self.assertIn(arg, run["stderr"])
+        # An older report has just the traceback. Import must never run its code.
+        run["stderr"] = "AssertionError"
+        with patch("desktop_bridge.run_code") as execute:
+            doc = handle(dict(action="load_check",input=json.dumps(report)), self.folder)
+            execute.assert_not_called()
+        fixed = broken.replace("j+1 < len(row)", "len(row) > 1")
+        with patch.object(Provider, "_stream_lines") as model:
+            local = handle(dict(action="recheck", python=fixed, repair=doc, project=self.pid), self.folder)
+            model.assert_not_called()
+        self.assertNotEqual(local["run_id"], original["run_id"])
+        self.assertEqual((local["verdict"], local["runs"]), ("inconclusive", 2))
+        self.assertEqual(local["segments"][0]["assertions"][0]["passed"], 168)
+        self.assertEqual(local["segments"][1]["stdout"], "full check\n")
+        saved, human = self.reports(local)
+        self.assertIn(original["run_id"], human)
+        campaign.replay(json.loads(saved))
+        self.assertEqual(self.reports(original), (raw, md))
+        self.assertEqual(len(self.db.action(dict(op="open", project=self.pid))["items"]), 2)
+        retry, calls = self.ask(ollama(code=fixed), ollama("Scope remains open."), repair=doc, project="")
+        self.assertIn("Failed attempt", calls[0]["messages"][-1]["content"])
+        self.assertEqual(retry["runs"], 2)
+        self.assertEqual(retry["verdict"], "inconclusive")
+        self.assertTrue(any(e["kind"] == "repair_check" for e in retry["trace"]))
+        campaign.replay(json.loads(retry["reports"]["json"]))
+        for bad in ("assert True\nif DEEP_VERIFY: pass",
+                    fixed.replace("range(1,25)", "range(1,2)"), fixed.split("if DEEP_VERIFY")[0]):
+            result, calls = self.ask(ollama(code=bad), repair=doc, project="")
+            self.assertEqual((len(calls), result["runs"], result["verdict"]), (1, 1, "inconclusive"))
+            self.assertIn("Repair", result["reason"])
+            campaign.replay(json.loads(result["reports"]["json"]))
+
+    def test_deep_repair_cannot_skip_failed_test_or_inherit_a_pass(self):
+        previous, _ = self.ask(ollama(code="assert True\nif DEEP_VERIFY:\n    x=1\n    assert x == 2"))
+        doc = json.loads(self.reports(previous)[0])
+        with self.assertRaises(ValueError):
+            self.ask(repair=doc, resume=True)
+        with self.assertRaises(ValueError):
+            self.ask(repair=doc, code=False)
+        with self.assertRaises(ValueError):
+            self.ask(repair={**doc, "verdict":"supported"})
+        new, calls = self.ask(ollama(code="assert True\nif DEEP_VERIFY: assert True"), repair=doc)
+        self.assertEqual((len(calls), new["runs"], new["verdict"]), (1, 2, "inconclusive"))
+        self.assertIn("Repair", new["reason"])
+        self.assertFalse(self.db.action(dict(op="open",project=self.pid))["campaign"])
+        new, calls = self.ask(ollama("No tests."), repair=doc)
+        self.assertIn("not been retested", new["reason"])
+
+    def test_diagnostics_do_not_reexecute_tests_or_dump_arbitrary_locals(self):
+        script = """secret_key=42
+other=12345
+name='private'
+count=0
+def once():
+    global count
+    count+=1
+    return False
+try: assert once() or secret_key == 0 or not name
+except AssertionError: print(count)
+"""
+        result = run_code(script)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stdout"], "1\n")
+        for value in ("42", "private", "12345"):
+            self.assertNotIn(value, result["stderr"])
+
     def test_periodicity_scope_controls_and_disagreement(self):
         for bad in [dict(RESIDUE, claim="n < 840"), dict(RESIDUE, claim="n%13=3"),
                     dict(RESIDUE, residues=[3, 8]), dict(RESIDUE, modulus=True),

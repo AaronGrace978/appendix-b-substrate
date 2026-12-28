@@ -56,21 +56,47 @@ def wants_deep(code):
 
 
 MONITOR = r'''
-import ast, builtins, json
+import ast, builtins, json, sys
 # Record only assertions actually evaluated, including failures caught by the
 # snippet. Never infer a successful probe from a printout or a dead assert.
 checks = []
+input_names = []
+reported = False
 class Monitor(ast.NodeTransformer):
     def visit_Assert(self, node):
         index = len(checks)
         checks.append(dict(line=node.lineno, column=node.col_offset, passed=0, failed=0))
+        names = [n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)
+                 and isinstance(n.ctx, ast.Load) and n.id.isascii() and len(n.id) <= 32]
+        input_names.append(list(dict.fromkeys(names))[:12])
         node.test = ast.copy_location(ast.Call(func=ast.Name(id="__ab_test__", ctx=ast.Load()),
                                       args=[ast.Constant(index), node.test], keywords=[]), node.test)
         return node
 
 def test(index, value):
+    global reported
     ok = bool(value)
-    checks[index]["passed" if ok else "failed"] += 1
+    row = checks[index]
+    row["passed" if ok else "failed"] += 1
+    if not ok and not reported:
+        reported = True
+        # Never re-evaluate an expression or invoke a user object's repr.
+        # Only show small integer inputs referenced in the failing test.
+        try:
+            local = sys._getframe(1).f_locals
+            inputs = []
+            for name in input_names[index]:
+                v = local.get(name)
+                if any(tag in name.lower() for tag in ("secret","password","token","key","pin","auth")):
+                    continue
+                if (type(v) is int and v.bit_length() <= 64 or
+                    type(v) in (list, tuple) and len(v) <= 6 and
+                    all(type(x) is int and x.bit_length() <= 64 for x in v)):
+                    inputs.append(name + "=" + str(v))
+            print("Assertion at line %d failed after %d passes." % (row["line"], row["passed"]),
+                  " ".join(inputs)[:512], file=sys.stderr)
+        except Exception:
+            pass
     return ok
 
 def execute(__code, deep):

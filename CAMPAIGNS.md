@@ -68,6 +68,16 @@ The first pass sets the flag to false. An executed assertion must pass. A failed
 
 The desktop runner isolates a child process with restricted file, network and process operations. These safeguards address accidents. Run untrusted code only in a suitable external security sandbox. Android runs the same assertion monitor in its offline Pyodide worker. Startup counts toward the worker budget.
 
+## Repair a failed assertion
+
+The original run stops immediately and remains **Inconclusive**. Open **Repair in new run** on the failed result. On desktop, **Evidence → Open check or report** also reads failed campaign JSON up to 2 MB, including v1.2.0 exports. Opening the file only parses it. It confers no verification status on its contents.
+
+1. Inspect the highlighted assertion and traceback. New runs report the first failure with a bounded sample of small integer inputs referenced in the test. Samples can appear in saved reports and model history. Keep sensitive inputs out of code.
+2. **Test locally** runs your edited script in the restricted runner. It requires no model key. Only run trusted code. To use a model instead, leave the source unchanged and select **Ask model to repair**. This sends the original task, failed script, error and relevant conversation to the configured provider and any enabled backups. Charges may apply.
+3. Inspect the separate result and its link to the original run in the trace. Both paths use a new 15-second probe. A paired script must keep its Deep Verify pass. The failed assertion expression must execute successfully on its original tier at least as many times as it executed before the stop. Moving lines or changing whitespace is fine. A missing or skipped check stops the new run.
+
+This comparison checks syntax and execution counts. It cannot guarantee identical inputs or prove the intended statement. Keep the input ranges and independently check the method. If the assertion itself was mathematically wrong, investigate it as a new question. Local tests can verify scoped records, but the overall research question stays Inconclusive.
+
 ## What can survive a session
 
 The trusted verifier reads lines beginning with `APPENDIX_B ` followed by one JSON object. A paired script should print proposals in the deep pass. Examples follow.

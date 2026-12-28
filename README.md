@@ -21,9 +21,9 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
-## Release 1.2.0 · Discovery campaigns
+## Release 1.2.1 · Discovery campaigns
 
-[Download v1.2.0](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.2.0) · [Campaign guide](CAMPAIGNS.md) · [Release notes](releases/v1.2.0.md) · [Verification guide](VERIFICATION.md)
+[Download v1.2.1](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.2.1) · [Campaign guide](CAMPAIGNS.md) · [Release notes](releases/v1.2.1.md) · [Verification guide](VERIFICATION.md)
 
 A saved project remembers which predicates passed, the bounds they cover, and where an attempted generalization failed. Start a new question in that project to reuse those results. A successful finite calculation never establishes a general conjecture.
 
@@ -31,11 +31,17 @@ A saved project remembers which predicates passed, the bounds they cover, and wh
 |---|---|
 | Windows x64 | Run the installer. It includes Python and the optional math engines. Windows may warn about the unsigned installer. |
 | macOS · Apple silicon and Intel | Open the universal ZIP. The app is ad hoc signed and unnotarized. macOS may block it. |
-| Linux x64 | On Ubuntu 24.04, install the Debian package with `sudo apt install ./Appendix-B-v1.2.0-linux-x64.deb` and open Appendix B. |
-| Android · ARM64 and x86_64 | The v1.2.0 APK is unsigned and requires signing before installation. The [signed v1.0.3 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. |
-| Python 3.10+ | Install the wheel with `python -m pip install appendix_b-1.2.0-py3-none-any.whl`. It includes the verifier, campaign tools and provider bridge. |
+| Linux x64 | On Ubuntu 24.04, install the Debian package with `sudo apt install ./Appendix-B-v1.2.1-linux-x64.deb` and open Appendix B. |
+| Android · ARM64 and x86_64 | The v1.2.1 APK is unsigned and requires signing before installation. The [signed v1.0.3 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. |
+| Python 3.10+ | Install the wheel with `python -m pip install appendix_b-1.2.1-py3-none-any.whl`. It includes the verifier, campaign tools and provider bridge. |
 
 Compare downloads against `SHA256SUMS.txt`. The Linux and macOS apps use a local Python 3.10+ installation. Set `APPENDIX_B_PYTHON` to its full path if it is unavailable to the app. See the [desktop](desktop/README.md) and [Android](android/README.md) guides for setup.
+
+### Recover from a failed assertion
+
+Choose **Repair in new run** next to the failed Python result. To use an older campaign JSON on desktop, choose **Evidence → Open check or report**. Inspect the failing line and edit the script, then **Test locally** without a model key. With Code enabled you can also **Ask model to repair** the original script. Provider charges may apply.
+
+Each repair starts a new probe and records the original run ID. The failed test must run again. The original verdict stays **Inconclusive**. See the [repair guide](CAMPAIGNS.md#repair-a-failed-assertion).
 
 ### Try a campaign without a model key
 

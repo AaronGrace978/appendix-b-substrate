@@ -280,11 +280,11 @@ const proseOf = text => String(text || '').replace(/^\[ran code\]$/gim,'[Unconfi
 
 function runCard(r, pending = false) {
   const card = document.createElement('div');
-  card.className = 'run ' + (pending ? 'pending' : r.ok ? 'ok' : 'fail');
+  card.className = 'run ' + (pending ? 'pending' : r.ok && !r.verification_error ? 'ok' : 'fail');
   const h = el('div', 'run-h', null, card);
   el('span', 'tag', r.tier === 'deep_verify' ? 'DEEP VERIFY' : r.tier === 'fast_probe' ? 'FAST PROBE' : 'PYTHON', h);
   el('span', '', pending ? 'running…' : 'ran in ' + r.seconds + 's', h);
-  el('span', 'st', pending ? '●' : r.timed_out ? (r.stdout ? 'timed out · partial output' : 'timed out') : r.ok ? '✓ exit 0' : '✗ exit ' + r.exit, h);
+  el('span', 'st', pending ? '●' : r.timed_out ? (r.stdout ? 'timed out · partial output' : 'timed out') : r.verification_error && r.ok ? '✗ check failed' : r.ok ? '✓ exit 0' : '✗ exit ' + r.exit, h);
   const d = el('details', '', null, card); el('summary', '', 'code', d);
   el('pre', '', (r.code || '').replace(/\n$/, ''), d);
   if (r.stdout_sha256) el('pre', '', 'Stdout SHA-256\n'+r.stdout_sha256, d);
@@ -301,6 +301,68 @@ function runCard(r, pending = false) {
   return card;
 }
 
+function offerRepair(col, task, r) {
+  const script = r.segments?.filter(s => s.type === 'run').at(-1);
+  if (!r.run_id || r.verdict !== 'inconclusive' || !script?.assertions?.some(a => a.failed)) return;
+  const button = el('button','secondary repair-link','Repair in new run',col);
+  button.onclick = () => openRepair({schema:'appendix-b/campaign-run/v1', task, verdict:r.verdict,
+    run_id:r.run_id, scripts:[script]});
+}
+function openRepair(doc) {
+  if (chatId || switching) return status('Wait for the current run to finish.', 'err');
+  const script = doc.scripts.at(-1), failure = script.assertions.find(a => a.failed);
+  const dialog = $('repairDialog'), source = $('repairSource'), model = config().model;
+  $('repairTitle').textContent = 'Repair assertion at line ' + failure.line + ' · ' + failure.passed + ' passed, ' + failure.failed + ' failed';
+  $('repairTask').textContent = doc.task;
+  $('repairError').textContent = script.stderr || script.verification_error || 'Assertion failed.';
+  source.value = script.code;
+  const canAsk = !!model && $('codeTool').checked && !$('prompt').value.trim();
+  $('repairProvider').textContent = canAsk
+    ? 'Ask model sends the original task, source, error and conversation to ' + model +
+      ' and configured backups. Charges may apply. Test edits locally first.'
+    : 'To ask a model, select it, turn on Code and clear any unsent draft.';
+  $('askRepair').disabled = !canAsk;
+  source.oninput = () => { $('askRepair').disabled = !canAsk || source.value !== script.code; };
+  $('closeRepair').onclick = () => dialog.close();
+  $('askRepair').onclick = () => {
+    dialog.close();
+    $('tabChat').click();
+    $('prompt').value = doc.task;
+    send(false, doc);
+  };
+  $('localRepair').onclick = async () => {
+    if (switching || chatId || !source.value.trim()) return;
+    if (!$('deepSeconds').checkValidity() || !$('deepSeconds').value) {
+      dialog.close();
+      $('deepSeconds').closest('details').open = true;
+      $('deepSeconds').focus();
+      return status('Choose a Deep Verify limit of 60–120 seconds.', 'err');
+    }
+    const python = source.value;
+    dialog.close();
+    switching = true;
+    $('send').disabled = true;
+    status('Testing the repair locally…', 'busy');
+    try {
+      const result = await window.lab.request({action:'recheck', project:projectId, repair:doc, python,
+        deep_verify_timeout:$('deepSeconds').valueAsNumber});
+      journal.push({question:doc.task, result, status:'complete'});
+      $('tabChat').click();
+      renderJournal(); drawLedger();
+      status(result.reason, result.segments.at(-1)?.verification_error ? 'err' : 'ok');
+    } catch (e) {
+      errorStatus(e);
+      $('repairError').textContent = clean(e.message);
+      dialog.showModal();
+    } finally { switching = false; $('send').disabled = false; }
+  };
+  dialog.showModal();
+  const start = source.value.split('\n').slice(0,failure.line-1).reduce((n,line)=>n+line.length+1,0);
+  source.focus();
+  source.setSelectionRange(start, start + source.value.slice(start).split('\n')[0].length);
+  source.scrollTop = (failure.line-1)*parseFloat(getComputedStyle(source).lineHeight) - source.clientHeight/2;
+}
+
 function offerContinuation(col, r) {
   if (!r.incomplete || !r.runs || projectId) return;
   const button = el('button','secondary','Draft follow-up from results',col);
@@ -312,7 +374,7 @@ function offerContinuation(col, r) {
     $('prompt').focus();
   };
 }
-async function send(resume = false) {
+async function send(resume = false, repair = null) {
   if(switching) return;
   if (chatId) { cancelled = true; window.lab.cancel(chatId); return; }
   const text = $('prompt').value.trim();
@@ -376,7 +438,7 @@ async function send(resume = false) {
     if (stick) $('log').scrollTop = $('log').scrollHeight; else $('jump').hidden = false;
   });
   try {
-    const r = await window.lab.request({action:'chat', stream:true, provider:p, ...route,
+    const r = await window.lab.request({action:'chat', stream:true, provider:p, ...route, ...(repair ? {repair} : {}),
       deep_verify_timeout:$('deepSeconds').valueAsNumber,
       messages:projectId ? [history.at(-1)] : history, project:projectId, resume:resume===true,
       adaptive:$('adaptive').checked, protocol:$('protocol').checked, code:useCode}, id);
@@ -408,6 +470,7 @@ async function send(resume = false) {
     row.querySelector('.who .meta').textContent = r.model + ' · ' + r.seconds.toFixed(1) + 's' + (tokens != null ? ' · ' + tokens + ' tok' : '') + (r.runs ? ' · ' + r.runs + ' code run' + (r.runs > 1 ? 's' : '') : '') + (r.cancelled ? ' · stopped' : '') + (r.truncated ? ' · cut off at output limit' : '');
     renderChecks(r.checks, col);
     el('p','muted', r.strategy.replaceAll("_"," ") + ' · ' + (r.inconclusive ? 'Inconclusive' : 'Individual checks only') + ' · See Evidence',col);
+    offerRepair(col, text, r);
     if (!projectId) { journal.push({question:text,result:r,status:'complete'}); drawLedger(); offerContinuation(col,r); }
     if (stick) toBottom();
     if (r.state) gauges(r.state, r.model);
@@ -540,6 +603,7 @@ function drawLedger() {
     el('div','muted',[r.model,r.strategy?.replaceAll("_"," "),item.status].filter(Boolean).join(' · '),card);
     if (r.trace && r.verdict) {
       el('p','muted',r.verdict.toUpperCase()+' · '+r.reason,card);
+      offerRepair(card,item.question,r);
       const detail = el('details','details',null,card);
       el('summary','','Run trace',detail);
       el('pre','',JSON.stringify(r.trace,null,2),detail);
@@ -607,6 +671,7 @@ function renderJournal(){
     }
     renderChecks(r.checks,col);
     if (r.verdict) el('p','muted',r.verdict.toUpperCase()+' · '+r.reason,col);
+    offerRepair(col,item.question,r);
     offerContinuation(col,r);
     if (item.status==='paused'){
       const b=el('button','secondary','Resume from checkpoint',col);
@@ -715,7 +780,8 @@ function info(message, warn=false) {
 $('loadCheck').onclick = async () => {
   try {
     const doc = await window.lab.importCheck();
-    if (doc) editCheck(doc);
+    if (doc?.schema === 'appendix-b/campaign-run/v1') openRepair(doc);
+    else if (doc) editCheck(doc);
   } catch(e) {info(clean(e.message),true);}
 };
 async function saveCheck(doc) {

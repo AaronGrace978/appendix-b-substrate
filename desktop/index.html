@@ -220,6 +220,13 @@ dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line2);bo
 dialog::backdrop{background:#03070ecc}
 dialog h3{margin:0 0 10px}
 dialog .row{margin-top:14px}
+#repairDialog{width:min(820px,92vw);max-height:92vh}
+#repairDialog .repair-context{white-space:pre-wrap;overflow-wrap:anywhere;max-height:10vh;overflow:auto}
+#repairError{color:#ffb4ad;font:12px/1.45 var(--mono)}
+#repairSource{font:13px/1.55 var(--mono);height:33vh;white-space:pre;overflow:auto}
+#repairDialog footer{display:flex;align-items:center;justify-content:flex-end;gap:12px}
+#repairDialog footer .ghost{margin-right:auto;color:var(--ink)}
+.repair-link{margin:6px 0;color:var(--teal);font:600 12px var(--mono)}
 aside{gap:18px} .credit{padding-bottom:10px}
 #ledger{min-width:0}#engineNote{min-height:35px}
 #ledger .run{margin-top:10px} .run .ghost{margin-left:auto}
@@ -248,7 +255,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
 </head>
 <body>
 <aside>
-  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.2.0</small></div></div>
+  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.2.1</small></div></div>
   <nav role="tablist">
     <button role="tab" id="tabChat" aria-selected="true" data-view="chatView"><i></i>Chat</button>
     <button role="tab" id="tabEvidence" aria-selected="false" data-view="evidenceView"><i></i>Evidence</button>
@@ -358,6 +365,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
       </div>
       <button class="primary" id="compute">Check locally</button>
       <button class="secondary" id="loadCheck">Open check or report…</button>
+      <div class="muted">Open a failed run JSON to repair a Python assertion in a new run.</div>
       <div class="muted" id="engineInfo" role="status"></div>
       <div class="card muted">Check up to 10,000 consecutive values with Integer property. Save the check to change inputs later, or replay a report to compare evidence.</div>
       <button class="secondary" id="deleteProject" hidden>Delete local project</button>
@@ -387,6 +395,19 @@ aside{gap:18px} .credit{padding-bottom:10px}
     <div class="out" id="results"><div class="muted">Results appear here. Letter mode is checked by Python; open research stays inconclusive because model agreement is not proof.</div></div>
   </section>
 </div>
+<dialog id="repairDialog" aria-labelledby="repairTitle">
+  <h3 id="repairTitle">Repair a failed assertion</h3>
+  <p class="repair-context muted" id="repairTask"></p>
+  <pre class="repair-context" id="repairError"></pre>
+  <label class="f"><span>Python source</span><textarea id="repairSource" maxlength="50000" wrap="off" spellcheck="false"></textarea></label>
+  <p class="muted">Only run code you trust. Test locally runs the editor contents without contacting a model. Each attempt starts with a fresh 15-second probe. The original run stays Inconclusive.</p>
+  <p class="muted" id="repairProvider"></p>
+  <footer>
+    <button class="ghost" id="closeRepair" type="button">Cancel</button>
+    <button class="secondary" id="askRepair" type="button">Ask model to repair</button>
+    <button class="primary" id="localRepair" type="button">Test locally</button>
+  </footer>
+</dialog>
 <dialog id="projectDialog"><form method="dialog">
   <h3 id="projectTitle">Create project</h3>
   <label class="f"><span>Name</span><input id="projectName" required maxlength="80"></label>
