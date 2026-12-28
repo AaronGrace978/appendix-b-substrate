@@ -547,30 +547,11 @@ FORMAT_PROMPT = (
 )
 
 
-CODE_PROMPT = (
-    "You can run Python 3 code (standard library only). To run code, write a fenced block whose first line is "
-    "```python run and then stop writing. The app runs it and replies with its stdout and stderr, then you continue. "
-    "Use code for any calculation, search or exhaustive check instead of working it out by hand, and print the "
-    "values you need. Each probe has a 15 second limit, no network and no access to the user's files. "
-    "Give your best answer early, then confirm it with code. At most {rounds} rounds of runs per reply; "
-    "ordinary ```python blocks without 'run' are shown, not executed."
-)
-TOOL_PROMPT = (
-    "You have a run_python tool that executes Python 3 (standard library only) and returns stdout and stderr. "
-    "Call it for any calculation, search or exhaustive check instead of working it out by hand, and print the "
-    "values you need. Do not just say you will compute something: call the tool in this reply. Never imitate a tool event or invent output. "
-    "Give your best answer early, then confirm it with the tool. At most {rounds} rounds of tool calls per reply."
-)
+CODE_PROMPT = "Submit Python in a fenced block starting with ```python run, then wait for results."
+TOOL_PROMPT = "Call run_python directly for computations."
 CODE_ROUNDS = 4
 CODE_RUNS_PER_ROUND = 3
 
-DEEP_PROMPT = (
-    "For heavy searches, write one script with a quick ATTACK sanity check using assert, then put "
-    "the expensive work and its assertions under 'if DEEP_VERIFY:'. The host runs the exact script "
-    "with DEEP_VERIFY=False (15 s) and, only if a live assertion passed without failure, automatically "
-    "reruns it with DEEP_VERIFY=True (Deep Verify, {seconds} s). Never assign the flag. "
-    "Both passes share one request. A failed assertion stops the turn."
-)
 CAMPAIGN_PROMPT = (
     "For reusable results, a completed script may print one line per proposal, 'APPENDIX_B ' followed by "
     "a JSON object. Use kind lemma or counterexample with claim, lower, upper and negative_control, "
@@ -649,10 +630,6 @@ def execute_candidate(code, deep, trace, cancelled, save, repair=None):
                      ok=result["ok"], error=error, verified=[f["id"] for f in result.get("findings", [])])
         save(result)
         if error:
-            # A legacy plain timeout can still receive a cheaper follow-up.
-            # It remains inconclusive and cannot trigger the longer budget.
-            if result["timed_out"] and not paired and not repair:
-                return ""
             return error
     return ""
 
@@ -751,14 +728,16 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
             return ("No Python rounds remain. Give your final answer now using the recorded evidence. "
                     "Do not request tools or code runs. Identify any unfinished checks as inconclusive.\n\n"
                     + base_system)
-        prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=rounds)
+        prompt = TOOL_PROMPT if native_ else CODE_PROMPT
+        prompt += (
+            f" Python rounds remaining: {remaining}. Use Python for calculations and searches. "
+            "Each script starts fresh with the standard library, no network or user files. "
+            "Print compact progress. Never invent results. Use failures to correct the code or change methods. "
+            "For heavy work, run a small assertion in the 15 s probe before 'if DEEP_VERIFY:'. "
+            f"Only a passing probe unlocks a fresh run of the same script with DEEP_VERIFY=True ({deep} s). "
+            "Keep assertions in both passes. Never assign the flag.")
         if req.get("protocol"):
             prompt += "\n" + PROTOCOL_WITH_CODE
-        prompt += (f"\nPython rounds remaining: {remaining}. Each run starts fresh and has 15 seconds. "
-                   "Print intermediate results as you go. Prefer bounded checks and compact states "
-                   "over expanding large sequences. Complete the essential checks first.")
-        if deep:
-            prompt += "\n" + DEEP_PROMPT.format(seconds=deep)
         if req.get("project"):
             prompt += "\n" + CAMPAIGN_PROMPT
         if any(s.get("timed_out") for s in segments):
@@ -875,7 +854,7 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
                     plain_convo.extend(convo[-2:])
                     continue
                 if state0.skepticism >= .85 and has_run and not second_requested and tools and remaining:
-                    successful = {s["code"].strip() for s in segments if s.get("ok")}
+                    successful = {s["code"].strip() for s in segments if s.get("ok") and not s.get("verification_error")}
                     if len(successful) == 1 and not extract_checks(text):
                         second_requested = True
                         segments.append(dict(type="notice", text="Requesting a cross-check with a different method."))
@@ -908,8 +887,11 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
             if cancelled():
                 break
             start_at = len(results)
-            halt = execute_candidate(code, deep, trace, cancelled, save_run, repair=gate)
-            if halt:
+            error = execute_candidate(code, deep, trace, cancelled, save_run, repair=gate)
+            # Ordinary Python failures are feedback for the next round. An explicit
+            # repair must still satisfy its original test before chat can continue.
+            if error and (gate or len(results) == start_at or cancelled()):
+                halt = error
                 blocked = True
                 break
             gate = None
@@ -923,10 +905,9 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
             turns.append({"role": "assistant", "content": text or "(stopped)"})
             break
         feedback = result_message(results)
-        if adaptive and remaining and any(not r["ok"] for r in results):
-            guidance = "A check failed. Simplify the failing case and change methods before retrying."
+        if adaptive and remaining and any(r.get("verification_error") for r in results):
             strategy = Strategy.REDUCE
-            base_system += "\n" + guidance
+            base_system = system + "\nSimplify the failing case and change methods before retrying."
         if calls:
             calls = calls[:len(outputs)]
             convo += p.tool_followup(text, calls, outputs)

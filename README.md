@@ -39,7 +39,7 @@ Compare downloads against `SHA256SUMS.txt`. The Linux and macOS apps use a local
 
 ### Recover from a failed assertion
 
-Choose **Repair in new run** next to the failed Python result. To use an older campaign JSON on desktop, choose **Evidence → Open check or report**. Inspect the failing line and edit the script, then **Test locally** without a model key. With Code enabled you can also **Ask model to repair** the original script. Provider charges may apply.
+In the source version, Python sends failures back to the model automatically in all chat modes. The model can retry within the existing four rounds. To revisit a failed test separately, choose **Repair in new run** next to the failed Python result. To use an older campaign JSON on desktop, choose **Evidence → Open check or report**. Inspect the failing line and edit the script, then **Test locally** without a model key. With Code enabled you can also **Ask model to repair** the original script. Provider charges may apply.
 
 Each repair starts a new probe and records the original run ID. The failed test must run again. The original verdict stays **Inconclusive**. See the [repair guide](CAMPAIGNS.md#repair-a-failed-assertion).
 

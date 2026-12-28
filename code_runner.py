@@ -278,6 +278,8 @@ def result_message(results: list[dict]) -> str:
     parts = []
     for i, r in enumerate(results, 1):
         status = "timed out, partial output only" if r["timed_out"] else ("ok" if r["ok"] else f"failed, exit code {r['exit']}")
+        if r.get("verification_error"):
+            status = f"{'exit 0' if r['ok'] else status}, {r['verification_error']}"
         body = f"[code run {i}: {status}, {r['seconds']} s, {r.get('tier', 'Python')}]\nstdout:\n```\n{r['stdout'] or '(empty)'}\n```"
         if r["stderr"].strip():
             body += f"\nstderr:\n```\n{r['stderr']}\n```"

@@ -107,7 +107,47 @@ class CampaignTests(unittest.TestCase):
         self.assertFalse((self.folder / "reports" / self.pid).exists())
         self.assertEqual(Projects(self.folder).action(dict(op="open", project=fork["id"]))["campaign"], facts)
 
-    def test_real_failure_stops_early_and_never_banks_candidate(self):
+    def test_failures_return_to_model_across_all_rounds_and_modes(self):
+        for protocol, adaptive in [(False, False), (True, False), (True, True)]:
+            with self.subTest(protocol=protocol, adaptive=adaptive):
+                r, calls = self.ask(ollama(code="assert False"),
+                                    ollama(code="if DEEP_VERIFY: assert True"),
+                                    ollama(code="assert True\nif DEEP_VERIFY: assert False"),
+                                    ollama(code=SCRIPT), ollama("Only the bounded checks passed."),
+                                    protocol=protocol, adaptive=adaptive, project="")
+                self.assertEqual(len(calls), 5)
+                self.assertIn("AssertionError", calls[1]["messages"][-1]["content"])
+                self.assertIn("No live assertion", calls[2]["messages"][-1]["content"])
+                self.assertIn("deep_verify", calls[3]["messages"][-1]["content"])
+                self.assertNotIn("tools", calls[4])
+                self.assertIn("No Python rounds remain", calls[4]["messages"][0]["content"])
+                doc = json.loads(r["reports"]["json"])
+                self.assertEqual([s["tier"] for s in doc["scripts"]],
+                                 ["fast_probe", "fast_probe", "fast_probe", "deep_verify",
+                                  "fast_probe", "deep_verify"])
+                self.assertEqual([i for i, s in enumerate(doc["scripts"]) if s.get("findings")], [5])
+                self.assertEqual(doc["verdict"], "inconclusive")
+                campaign.replay(doc)
+
+    def test_missing_probe_after_good_run_keeps_findings_and_allows_new_method(self):
+        result, calls = self.ask(ollama(code=SCRIPT), ollama(code="if DEEP_VERIFY: assert True"),
+                                 ollama(code="print(sum(range(4)))"), ollama("Scope open."), adaptive=True)
+        self.assertEqual((len(calls), result["runs"]), (4, 4))
+        row = next(r for r in result["ledger"] if r["claim"] == "Python run 3")
+        self.assertEqual(row["status"], "inconclusive")
+        self.assertIn("No live assertion", row["detail"])
+        self.assertIn("6", calls[3]["messages"][-1]["content"])
+        self.assertEqual(len(self.db.action(dict(op="open", project=self.pid))["campaign"]), 3)
+
+    def test_cancellation_after_failure_never_requests_a_retry(self):
+        seen = []
+        with patch.object(Provider, "_stream_lines", side_effect=[ollama(code="assert False")]) as model:
+            r = handle(dict(self.req, adaptive=True), self.folder, on_delta=lambda _: None,
+                       on_tool=seen.append, cancelled=lambda: bool(seen))
+        self.assertEqual(model.call_count, 1)
+        self.assertTrue(r["cancelled"])
+
+    def test_real_failure_returns_feedback_and_never_banks_candidate(self):
         for code, expected in [
             ("assert False\nif DEEP_VERIFY: print('should not run')", 1),
             ("if False: assert 1\nif DEEP_VERIFY: print('missing probe')", 1),
@@ -117,8 +157,8 @@ class CampaignTests(unittest.TestCase):
             ("print('APPENDIX_B {bad json}')", 1),
         ]:
             with self.subTest(code=code):
-                r, calls = self.ask(ollama(code=code))
-                self.assertEqual((len(calls), r["runs"], r["verdict"]), (1, expected, "inconclusive"))
+                r, calls = self.ask(ollama(code=code), ollama("Check failed."))
+                self.assertEqual((len(calls), r["runs"], r["verdict"]), (2, expected, "inconclusive"))
                 self.assertIn("verification_error", json.loads(self.reports(r)[0])["scripts"][-1])
         self.assertEqual(self.db.action(dict(op="open", project=self.pid))["campaign"], [])
 
@@ -138,8 +178,8 @@ if DEEP_VERIFY:
     assert not divisible(3, [0,0,-4])
     print("full check")
 """
-        original, calls = self.ask(ollama(code=broken))
-        self.assertEqual((len(calls), original["runs"], original["verdict"]), (1, 1, "inconclusive"))
+        original, calls = self.ask(ollama(code=broken), ollama("Investigate the failing input."))
+        self.assertEqual((len(calls), original["runs"], original["verdict"]), (2, 1, "inconclusive"))
         raw, md = self.reports(original)
         report = json.loads(raw)
         run = report["scripts"][0]
@@ -182,7 +222,7 @@ if DEEP_VERIFY:
             campaign.replay(json.loads(result["reports"]["json"]))
 
     def test_deep_repair_cannot_skip_failed_test_or_inherit_a_pass(self):
-        previous, _ = self.ask(ollama(code="assert True\nif DEEP_VERIFY:\n    x=1\n    assert x == 2"))
+        previous, _ = self.ask(ollama(code="assert True\nif DEEP_VERIFY:\n    x=1\n    assert x == 2"), ollama("Check failed."))
         doc = json.loads(self.reports(previous)[0])
         with self.assertRaises(ValueError):
             self.ask(repair=doc, resume=True)
@@ -323,16 +363,20 @@ except AssertionError: print(count)
         response = "ATTACK\n```python run\n" + SCRIPT + "```"
         partial = dict(code=SCRIPT, stdout="partial", stderr="", ok=False, exit=None, timed_out=True, seconds=15)
         with patch("desktop_bridge.run_code", return_value=partial) as execute:
-            result, calls = self.ask(ollama(response), native_tools=False)
+            result, calls = self.ask(ollama(response), ollama("Incomplete."), native_tools=False)
         self.assertEqual(execute.call_count, 1)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("partial", calls[1]["messages"][-1]["content"])
         self.assertEqual(result["verdict"], "inconclusive")
         self.assertTrue(result["incomplete"])
 
-    def test_initial_probe_failure_prevents_later_tools_in_same_response(self):
+    def test_independent_fenced_scripts_return_both_results_after_failure(self):
         text = "```python run\nassert False\n```\n```python run\nprint(42)\n```"
-        result, calls = self.ask(ollama(text), native_tools=False)
-        self.assertEqual((result["verdict"], result["runs"], len(calls)), ("inconclusive", 1, 1))
+        result, calls = self.ask(ollama(text), ollama("Partial results."), native_tools=False)
+        self.assertEqual((result["verdict"], result["runs"], len(calls)), ("inconclusive", 2, 2))
+        feedback = calls[1]["messages"][-1]["content"]
+        self.assertIn("AssertionError", feedback)
+        self.assertIn("42", feedback)
 
     def test_interrupted_project_keeps_records_and_history(self):
         with self.assertRaises(ProviderError):
