@@ -1,10 +1,12 @@
-# Appendix B 1.2.1 · Desktop lab
+# Appendix B 1.2.2 · Desktop lab
 
 ## Research tools
 
 Use **New** for a persistent local project. **Branch** copies its journal. **Leave** returns to your unsaved chat. **Evidence** contains local operations and a project delete control. Save Markdown or JSON to export your work. Reports contain questions, scripts and outputs. The selected provider gets your recent conversation, including prior tool results. Keep sensitive content out of the lab. Model state is shared across projects for each provider and model.
 
 **Adaptive** uses Protocol plus strategy selection and bounded follow-ups. Additional requests can incur charges. **Resume** restores saved execution results after a provider interruption. Script reuse places the source in the composer for review. Only enable Code for trusted models. The restricted Windows runner offers limited safeguards against accidents.
+
+With Code enabled, Python failures return to the model automatically. It can retry within the existing four rounds in any chat mode. Provider charges may apply.
 
 **Repair in new run** opens a failed assertion and its Python source. **Evidence → Open check or report** also accepts an earlier failed run JSON. **Test locally** checks your edits without a provider. **Ask model to repair** sends the original code, traceback and task to your selected provider and any enabled backups. It requires Code and an empty draft. See [repair checks](../CAMPAIGNS.md#repair-a-failed-assertion).
 

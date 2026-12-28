@@ -21,25 +21,25 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
-## Release 1.2.1 · Discovery campaigns
+## Windows 1.2.2 · Automatic retries
 
-[Download v1.2.1](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.2.1) · [Campaign guide](CAMPAIGNS.md) · [Release notes](releases/v1.2.1.md) · [Verification guide](VERIFICATION.md)
+[Windows x64 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/download/v1.2.2/Appendix-B-Setup-v1.2.2-win-x64.exe) · [Other platforms (v1.2.1)](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.2.1) · [Campaign guide](CAMPAIGNS.md) · [Release notes](releases/v1.2.2.md) · [Verification guide](VERIFICATION.md)
 
 A saved project remembers which predicates passed, the bounds they cover, and where an attempted generalization failed. Start a new question in that project to reuse those results. A successful finite calculation never establishes a general conjecture.
 
 | Download | Getting started |
 |---|---|
-| Windows x64 | Run the installer. It includes Python and the optional math engines. Windows may warn about the unsigned installer. |
+| Windows x64 | Run the v1.2.2 installer. It includes Python and the optional math engines. Windows may warn about the unsigned installer. |
 | macOS · Apple silicon and Intel | Open the universal ZIP. The app is ad hoc signed and unnotarized. macOS may block it. |
 | Linux x64 | On Ubuntu 24.04, install the Debian package with `sudo apt install ./Appendix-B-v1.2.1-linux-x64.deb` and open Appendix B. |
 | Android · ARM64 and x86_64 | The v1.2.1 APK is unsigned and requires signing before installation. The [signed v1.0.3 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. |
-| Python 3.10+ | Install the wheel with `python -m pip install appendix_b-1.2.1-py3-none-any.whl`. It includes the verifier, campaign tools and provider bridge. |
+| Python 3.10+ | Install the wheel with `python -m pip install appendix_b-1.2.2-py3-none-any.whl`. It includes the verifier, campaign tools and provider bridge. |
 
-Compare downloads against `SHA256SUMS.txt`. The Linux and macOS apps use a local Python 3.10+ installation. Set `APPENDIX_B_PYTHON` to its full path if it is unavailable to the app. See the [desktop](desktop/README.md) and [Android](android/README.md) guides for setup.
+Compare v1.2.2 downloads against [SHA256SUMS-Windows.txt](https://github.com/AaronGrace978/appendix-b-substrate/releases/download/v1.2.2/SHA256SUMS-Windows.txt). Use the v1.2.1 checksums for other platforms. The Linux and macOS apps use a local Python 3.10+ installation. Set `APPENDIX_B_PYTHON` to its full path if it is unavailable to the app. See the [desktop](desktop/README.md) and [Android](android/README.md) guides for setup.
 
 ### Recover from a failed assertion
 
-In the source version, Python sends failures back to the model automatically in all chat modes. The model can retry within the existing four rounds. To revisit a failed test separately, choose **Repair in new run** next to the failed Python result. To use an older campaign JSON on desktop, choose **Evidence → Open check or report**. Inspect the failing line and edit the script, then **Test locally** without a model key. With Code enabled you can also **Ask model to repair** the original script. Provider charges may apply.
+In v1.2.2, Python sends failures back to the model automatically in all chat modes. The model can retry within the existing four rounds. To revisit a failed test separately, choose **Repair in new run** next to the failed Python result. To use an older campaign JSON on desktop, choose **Evidence → Open check or report**. Inspect the failing line and edit the script, then **Test locally** without a model key. With Code enabled you can also **Ask model to repair** the original script. Provider charges may apply.
 
 Each repair starts a new probe and records the original run ID. The failed test must run again. The original verdict stays **Inconclusive**. See the [repair guide](CAMPAIGNS.md#repair-a-failed-assertion).
 
