@@ -21,20 +21,19 @@ final class OfflineRunner {
 
     OfflineRunner(Activity owner) { this.owner = owner; }
 
-    String run(String source, int seconds) throws InterruptedException {
-        if (seconds != 15 && (seconds < 60 || seconds > 120)) throw new IllegalArgumentException("Invalid Python budget");
+    String run(String source) throws InterruptedException {
         ui.post(() -> {
-            try { start(source, seconds); }
+            try { start(source); }
             catch (Exception e) { fail("WebView is unavailable. Update Android System WebView."); }
         });
-        try { done.await(seconds + 7, TimeUnit.SECONDS); return output; }
+        try { done.await(22, TimeUnit.SECONDS); return output; }
         finally { ui.post(() -> { if (web != null) { web.destroy(); web = null; } }); }
     }
     private void fail(String reason) {
         output = "{\"ok\":false,\"stderr\":" + JSONObject.quote(reason) + "}";
         done.countDown();
     }
-    private void start(String source, int seconds) {
+    private void start(String source) {
         web = new WebView(owner);
         WebSettings s = web.getSettings();
         s.setAllowFileAccess(false);
@@ -61,7 +60,7 @@ final class OfflineRunner {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if (web != null && url.equals(ROOT+"shell.html")) {
-                    web.evaluateJavascript("start("+JSONObject.quote(source)+","+seconds+")", ignored -> poll());
+                    web.evaluateJavascript("start("+JSONObject.quote(source)+")", ignored -> poll());
                 }
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {

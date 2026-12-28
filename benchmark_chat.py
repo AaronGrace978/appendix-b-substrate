@@ -38,8 +38,7 @@ def evaluate(provider, seed=42, trials=1, tokens=4096, rounds=2, callback=chat):
                 for arm in order:
                     folder = Path(root) / arm
                     folder.mkdir(exist_ok=True)
-                    req = dict(provider=provider, fallback_models=[], enable_local_fallback=False,
-                               code=arm!="A", protocol=arm in "CD", adaptive=arm=="D",
+                    req = dict(provider=provider, code=arm!="A", protocol=arm in "CD", adaptive=arm=="D",
                                output_budget=tokens, rounds=rounds, messages=[dict(role="user", content=prompt+
                                "\nFinish with one line ANSWER: <integer> or ANSWER: unknown.")])
                     row = dict(trial=trial, task=idx, arm=arm, oracle=oracle, completed=False,

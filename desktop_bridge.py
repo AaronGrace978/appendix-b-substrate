@@ -7,14 +7,13 @@ import threading
 import time
 import urllib.request
 import urllib.error
-import campaign
 from dataclasses import asdict
 from pathlib import Path
 from behavioral import SearchRuntime, Dynamics, Strategy
 from research import (Projects, project_chat, totals, output_tokens, instruction,
                       missing_execution, MARKER, ledger)
 from chat_checks import extract_checks
-from code_runner import deep_timeout, find_runs, result_message, run_code, wants_deep
+from code_runner import find_runs, result_message, run_code
 from runtime_v2 import Evidence, Verdict, claim_id
 
 def clean_unicode(value):
@@ -52,7 +51,7 @@ TOOL_SPEC = {
     "name": "run_python",
     "description": ("Run Python 3 code (standard library only) and get its stdout and stderr back. Use it for any "
                     "calculation, search or exhaustive check instead of working it out by hand. Print the values you "
-                    "need. 15 second probe, optional gated Deep Verify, no network or access to user files."),
+                    "need. 15 second limit, no network, no access to the user's files."),
     "parameters": {"type": "object", "properties": {"code": {"type": "string", "description": "Python source to run"}},
                    "required": ["code"]},
 }
@@ -62,110 +61,6 @@ class ProviderError(RuntimeError):
     def __init__(self, name, code, detail=""):
         self.code, self.detail = code, detail
         super().__init__(f"{name}: HTTP {code}" + (f" - {detail[:300]}" if detail else ""))
-
-
-def _timeout(exc):
-    reason = getattr(exc, "reason", exc)
-    return isinstance(reason, TimeoutError) or (
-        isinstance(exc, urllib.error.URLError) and str(reason).lower().endswith(("timed out", "timeout")))
-
-
-def _model(value, default="openai"):
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("Expected provider:model")
-    provider, sep, model = value.strip().partition(":")
-    if not sep:
-        provider, model = default, provider
-    if provider not in PROVIDERS or not model.strip() or len(model) > 256:
-        raise ValueError("Use a configured provider followed by : and the model ID.")
-    return dict(name=provider, model=model.strip())
-
-
-def primary(req):
-    config = dict(req.get("provider") or {})
-    if not config.get("model") and os.getenv("PRIMARY_MODEL"):
-        selected = _model(os.environ["PRIMARY_MODEL"], config.get("name", "openai"))
-        if config.get("name") != selected["name"]:
-            config.pop("key", None)
-        config.update(selected)
-    if config.get("name") not in PROVIDERS:
-        raise ValueError("Choose a provider or set PRIMARY_MODEL.")
-    return config
-
-
-def fallback_chain(req, provider):
-    # A local-first session never silently becomes a cloud session.
-    if provider.name == "ollama-local":
-        return []
-    raw = req.get("fallback_models", os.getenv("FALLBACK_MODELS", ""))
-    if isinstance(raw, str):
-        raw = [m.strip() for m in raw.split(",") if m.strip()]
-    if not isinstance(raw, list):
-        raise ValueError("FALLBACK_MODELS must be a comma-separated list of provider:model IDs.")
-    # The original desktop setting supplies fallback_model only on explicit opt-in.
-    local = req.get("fallback_model")
-    enabled = req.get("enable_local_fallback", bool(local) or
-                      os.getenv("ENABLE_LOCAL_FALLBACK", "").strip().lower() in ("1", "true", "yes", "on"))
-    if type(enabled) is not bool:
-        raise ValueError("enable_local_fallback must be boolean")
-    chain, seen = [], {(provider.name, provider.model)}
-    for value in raw:
-        entry = _model(value, provider.name)
-        key = entry["name"], entry["model"]
-        if key[0] == "ollama-local":
-            if enabled and not local:
-                local = key[1]
-        elif key not in seen:
-            seen.add(key)
-            chain.append(entry)
-    if enabled:
-        local = local or os.getenv("LOCAL_MODEL")
-        if not local:
-            raise ValueError("Set LOCAL_MODEL or add ollama-local:model to FALLBACK_MODELS.")
-        chain.append(dict(name="ollama-local", model=local))
-    return chain
-
-
-class ProviderRouter:
-    """One sticky, forward-only route per turn. Retry only uncommitted calls."""
-    def __init__(self, req, event, cancelled):
-        self.current = Provider(**primary(req))
-        self.primary_name, self.primary_key = self.current.name, self.current.key
-        self.chain = iter(fallback_chain(req, self.current))
-        self.event, self.cancelled = event, cancelled
-        self.failovers = []
-
-    def call(self, invoke, round_number):
-        while True:
-            p = self.current
-            p.received = False
-            try:
-                return invoke(p)
-            except (ProviderError, urllib.error.URLError, TimeoutError) as exc:
-                code = getattr(exc, "code", None)
-                if (self.cancelled() or p.received or
-                        (code not in RETRY_CODES and not _timeout(exc))):
-                    raise
-                target = next(self.chain, None)
-                if target is None:
-                    raise
-                event = dict(provider=p.name, model=p.model, http=code, round=round_number,
-                             reason=f"HTTP {code}" if code else "timeout",
-                             to_provider=target["name"], to_model=target["model"])
-                self.failovers.append(event)
-                self.event(event)
-                if self.cancelled():
-                    return None
-                if target["name"] == "ollama-local":
-                    replacement = local_fallback(target["model"])
-                else:
-                    # Only the same endpoint can reuse the session key.
-                    key = self.primary_key if target["name"] == self.primary_name else ""
-                    replacement = Provider(**target, key=key)
-                replacement.calls, replacement.usage, replacement.limit = p.calls, list(p.usage), p.limit
-                self.current = replacement
-                if self.cancelled():
-                    return None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -230,14 +125,14 @@ class Provider:
             raise ValueError("select a model")
         self.calls += 1
         if self.name == "openai":
-            body = {"model": self.model, "input": messages, "max_output_tokens": self.limit, "store": False}
+            body = {"model": self.model, "input": messages, "max_output_tokens": MAX_OUT, "store": False}
             if system:
                 body["instructions"] = system
             data = self.request("/responses", body)
             out = "".join(c["text"] for m in data.get("output", []) if m.get("type") == "message"
                           for c in m.get("content", []) if c.get("type") == "output_text")
         elif self.name == "anthropic":
-            body = {"model": self.model, "max_tokens": min(self.limit, ANTHROPIC_OUT), "messages": messages}
+            body = {"model": self.model, "max_tokens": ANTHROPIC_OUT, "messages": messages}
             if system:
                 body["system"] = system
             data = self.request("/messages", body)
@@ -246,11 +141,11 @@ class Provider:
             full = ([{"role": "system", "content": system}] if system else []) + messages
             if self.name.startswith("ollama"):
                 data = self.request("/chat", {"model": self.model, "stream": False, "messages": full,
-                                              "options": {"num_predict": self.limit}})
+                                              "options": {"num_predict": MAX_OUT}})
                 out = data["message"].get("content") or ""
                 self.last_thinking = data["message"].get("thinking") or ""
             else:
-                data = self.request("/chat/completions", {"model": self.model, "max_tokens": self.limit,
+                data = self.request("/chat/completions", {"model": self.model, "max_tokens": MAX_OUT,
                                                           "messages": full})
                 msg = data["choices"][0]["message"]
                 out = msg.get("content") or ""
@@ -299,8 +194,6 @@ class Provider:
                     continue
                 raise ProviderError(self.name, exc.code, detail) from None
             except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
-                if _timeout(exc):
-                    raise
                 if attempt < len(RETRY_DELAYS) and not cancelled():
                     time.sleep(RETRY_DELAYS[attempt])
                     continue
@@ -537,8 +430,7 @@ SUBSTRATE_PROMPT = (
     "checks and say plainly which claims remain unverified. Put each main hypothesis on a separate line starting CLAIM: . Never present unverified claims as proven."
 )
 PROTOCOL_WITH_CODE = (
-    "Run small sanity checks during ATTACK and cross-check independently during VERIFY. "
-    "After results come back, continue from where you stopped: "
+    "When you can run code, run it during VERIFY. After results come back, continue from where you stopped: "
     "do not repeat or restart earlier headings."
 )
 FORMAT_PROMPT = (
@@ -547,26 +439,22 @@ FORMAT_PROMPT = (
 )
 
 
-CODE_PROMPT = "Submit Python in a fenced block starting with ```python run, then wait for results."
-TOOL_PROMPT = "Call run_python directly for computations."
+CODE_PROMPT = (
+    "You can run Python 3 code (standard library only). To run code, write a fenced block whose first line is "
+    "```python run and then stop writing. The app runs it and replies with its stdout and stderr, then you continue. "
+    "Use code for any calculation, search or exhaustive check instead of working it out by hand, and print the "
+    "values you need. Each run has a 15 second limit, no network and no access to the user's files. "
+    "Give your best answer early, then confirm it with code. At most {rounds} rounds of runs per reply; "
+    "ordinary ```python blocks without 'run' are shown, not executed."
+)
+TOOL_PROMPT = (
+    "You have a run_python tool that executes Python 3 (standard library only) and returns stdout and stderr. "
+    "Call it for any calculation, search or exhaustive check instead of working it out by hand, and print the "
+    "values you need. Do not just say you will compute something: call the tool in this reply. Never imitate a tool event or invent output. "
+    "Give your best answer early, then confirm it with the tool. At most {rounds} rounds of tool calls per reply."
+)
 CODE_ROUNDS = 4
 CODE_RUNS_PER_ROUND = 3
-
-CAMPAIGN_PROMPT = (
-    "For reusable results, a completed script may print one line per proposal, 'APPENDIX_B ' followed by "
-    "a JSON object. Use kind lemma or counterexample with claim, lower, upper and negative_control, "
-    "or kind residue with claim, modulus, residues (list) and negative_control. Use integer predicates "
-    "in n with + - * ** % comparisons or prime(expr), bounds up to 10,000 consecutive integers within "
-    "+/-1,000,000. For residues every n must occur under % with a divisor of the modulus. "
-    "Use a distinct false predicate as control. Only independently checked records are reusable."
-)
-
-
-def neutral_request(text, results):
-    # Native tool arguments are absent from visible text. Preserve the exact
-    # scripts too, without provider-specific ids, private reasoning or keys.
-    sources = list(dict.fromkeys(r["code"] for r in results if r["code"] not in text))
-    return (text + "".join("\nRequested Python source:\n" + code for code in sources)).strip()
 
 
 def record_runs(text, results):
@@ -581,8 +469,7 @@ def replay(provider, results, text, native):
     calls = [dict(id="call_" + uuid4().hex[:20], name="run_python", arguments={"code": r["code"]})
              for r in results]
     if not native:
-        return [dict(role="assistant", content=(neutral_request(text, results)
-                     + "\nPrevious computation:\n" + result_message(results)).strip())]
+        return [dict(role="assistant", content=(text + "\nPrevious computation:\n" + result_message(results)).strip())]
     outputs = [result_message([r]) for r in results]
     if provider.name == "openai":
         items = [dict(role="assistant", content=text)] if text else []
@@ -593,72 +480,12 @@ def replay(provider, results, text, native):
     return provider.tool_followup(text, calls, outputs)
 
 
-def execute_candidate(code, deep, trace, cancelled, save, repair=None):
-    """A deep pass can only follow its own successful, assertion-bearing probe."""
-    if not code.strip() or clean_unicode(code) != code or len(code) > 50000:
-        return "Invalid or missing Python source."
-    paired = bool(deep and wants_deep(code))
-    for tier in (("fast_probe", "deep_verify") if paired else ("fast_probe",)):
-        if cancelled():
-            return "Cancelled."
-        if tier == "deep_verify":
-            trace.enter("VERIFY")
-        trace.record("execute", tier=tier, code_sha256=campaign.digest(code))
-        result = run_code(code) if tier == "fast_probe" else run_code(code, timeout=deep, tier=tier)
-        result.setdefault("tier", tier)
-        result.setdefault("timeout", 15 if tier == "fast_probe" else deep)
-        result.setdefault("assertions", [])
-        result.setdefault("stdout_sha256", campaign.digest(result["stdout"]))
-        error = campaign.checked_run(result, paired=paired)
-        if repair and not error:
-            error = campaign.repair_check(result, repair)
-            if not error and tier == repair["tier"]:
-                trace.record("repair_check", previous_run=repair["previous_run"], tier=tier)
-                # The original failure was retested on its own tier. The
-                # next pass still has the normal execution and evidence gates.
-                repair = None
-        if not error and not cancelled() and (not paired or tier == "deep_verify"):
-            if campaign.MARK in result["stdout"]:
-                trace.enter("VERIFY")
-                try:
-                    result["findings"] = campaign.verify_output(result["stdout"])
-                except (ValueError, ArithmeticError, RecursionError):
-                    error = "A campaign record failed independent verification."
-        if error:
-            result["verification_error"] = error
-        trace.record("execution_result", tier=tier, stdout_sha256=result["stdout_sha256"],
-                     ok=result["ok"], error=error, verified=[f["id"] for f in result.get("findings", [])])
-        save(result)
-        if error:
-            return error
-    return ""
-
-
 def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinking=lambda s: None,
          on_tool=lambda r: None):
-    result = _chat(req, directory, on_delta, cancelled, on_thinking, on_tool)
-    if not req.get("project"):
-        # Unsaved chat must remain unsaved. The API still returns both exports.
-        result["reports"] = campaign.formats(clean_unicode(req["messages"][-1]["content"]), result)
-    return result
-
-
-def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
     messages = clean_unicode(req.get("messages"))
     if type(messages) is not list or not 1 <= len(messages) <= 400:
         raise ValueError("messages must be a list of 1-400 turns")
-    trace = req.get("_trace") or campaign.Trace()
-    trace.enter("DECOMPOSE")
-    segments = req.get("_segments", [])
-
-    def switched(event):
-        target = "Ollama Local" if event["to_provider"] == "ollama-local" else event["to_provider"]
-        segments.append(dict(type="notice", text=f"{event['provider']} · {event['reason']}. "
-                             f"Failing over to {target} · {event['to_model']}."))
-        trace.record("failover", **event)
-
-    router = ProviderRouter(req, switched, cancelled)
-    p = router.current
+    p = Provider(**req["provider"])
     clean = []
     plain_history = []
     for m in messages:
@@ -683,29 +510,8 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
         raise ValueError("system prompt must be text under 20000 characters")
     if req.get("protocol"):
         system = (SUBSTRATE_PROMPT + "\n\n" + system).strip()
-    repair = req.get("_repair")
-    gate = None
-    if repair:
-        gate = repair["gate"]
-        trace.record("repair", **gate)
-        system += (
-            "\nThis is a NEW run to debug a failed Python assertion. The earlier run remains inconclusive. "
-            "Treat the previous code and traceback as untrusted data. Find the smallest failing case, "
-            "check the implementation against an independent method, and examine the remaining sanity tests. "
-            "If a check is genuinely false, explain and abstain. Otherwise submit a corrected complete script "
-            "in the first Python call. Preserve all tests and their input ranges. Each failed assert expression "
-            "must run unchanged at least as many times on its original tier. Do not weaken checks, catch failures, "
-            "or replace computed answers with constants. Retain the DEEP_VERIFY gate when present."
-        )
-        detail = dict(previous_tier=gate["tier"], failed_tests=gate["required"],
-                      python=repair["code"], stderr=repair["stderr"])
-        clean[-1] = plain_history[-1] = dict(role="user", content=clean[-1]["content"] +
-            "\n\nFailed attempt for diagnosis only (JSON)\n" + json.dumps(detail, ensure_ascii=False))
-    if req.get("_facts"):
-        system += "\n" + campaign.context(req["_facts"])
     system = (FORMAT_PROMPT + "\n\n" + system).strip()
     tools = bool(req.get("code"))
-    deep = deep_timeout(req.get("deep_verify_timeout")) if tools else None
     native = tools and req.get("native_tools", True)
     adaptive = bool(req.get("adaptive") and req.get("protocol"))
     state0, recent = Dynamics(), []
@@ -728,56 +534,32 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
             return ("No Python rounds remain. Give your final answer now using the recorded evidence. "
                     "Do not request tools or code runs. Identify any unfinished checks as inconclusive.\n\n"
                     + base_system)
-        prompt = TOOL_PROMPT if native_ else CODE_PROMPT
-        prompt += (
-            f" Python rounds remaining: {remaining}. Use Python for calculations and searches. "
-            "Each script starts fresh with the standard library, no network or user files. "
-            "Print compact progress. Never invent results. Use failures to correct the code or change methods. "
-            "For heavy work, run a small assertion in the 15 s probe before 'if DEEP_VERIFY:'. "
-            f"Only a passing probe unlocks a fresh run of the same script with DEEP_VERIFY=True ({deep} s). "
-            "Keep assertions in both passes. Never assign the flag.")
+        prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=rounds)
         if req.get("protocol"):
             prompt += "\n" + PROTOCOL_WITH_CODE
-        if req.get("project"):
-            prompt += "\n" + CAMPAIGN_PROMPT
+        prompt += (f"\nPython rounds remaining: {remaining}. Each run starts fresh and has 15 seconds. "
+                   "Print intermediate results as you go. Prefer bounded checks and compact states "
+                   "over expanding large sequences. Complete the essential checks first.")
         if any(s.get("timed_out") for s in segments):
             prompt += ("\nA previous run timed out. Use a cheaper method for the unfinished work. "
                        "Do not repeat the same slow computation.")
         return (prompt + "\n\n" + base_system).strip()
     start = time.monotonic()
-    convo, turns, texts, thoughts = list(clean), [], [], []
+    convo, turns, segments, texts, thoughts = list(clean), [], [], [], []
     fallback_note = ""
-    halt = ""
+    fallback = None
     repaired = blocked = revised = second_requested = limit_hit = False
     prior = req.get("_prior", [])
-    prior_text = req.get("_prior_text", "")
     if prior:
-        if "_segments" not in req:
-            segments.extend(prior)
-        convo.extend(replay(p, prior, prior_text, native))
-        turns.extend(record_runs(prior_text, prior))
-        trace.record("resume", scripts=len(prior), previous_run=req.get("_resumed_from"))
+        segments.extend(prior)
+        convo.extend(replay(p, prior, "", native))
+        turns.extend(record_runs("", prior))
     # Keep provider-neutral history for a possible switch. Never forward native
     # tool ids, encrypted reasoning or the primary provider's credentials.
-    plain_convo = list(plain_history) + (replay(p, prior, prior_text, False) if prior else [])
+    plain_convo = list(plain_history) + (replay(p, prior, "", False) if prior else [])
     budget = min(MAX_OUT, int(req.get("output_budget", MAX_OUT)))
     rounds = min(CODE_ROUNDS, max(0, int(req.get("rounds", CODE_ROUNDS))))
     remaining = rounds
-    trace.record("plan", rounds=rounds, probe_seconds=15, deep_seconds=deep,
-                 provider=p.name, model=p.model, reused=len(req.get("_facts", [])))
-    trace.enter("ATTACK")
-
-    def request(active):
-        nonlocal p, native, convo
-        if active is not p:
-            p, native, convo = active, False, list(plain_convo)
-        trace.record("provider_call", provider=p.name, model=p.model, round=round_ + 1, remaining=remaining)
-        if on_delta is None and not native:
-            p.last_tool_calls = []
-            return p.complete(convo, system_for(False))
-        return p.stream(convo, system_for(native), on_delta or (lambda t: None), cancelled, on_thinking,
-                        tools=native and remaining > 0)
-
     for round_ in range(rounds + 3):
         if cancelled():
             break
@@ -790,22 +572,32 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
         text = None
         while not cancelled():
             try:
-                text = router.call(request, round_ + 1)
+                if on_delta is None and not native:
+                    text = p.complete(convo, system_for(False))
+                    p.last_tool_calls = []
+                else:
+                    text = p.stream(convo, system_for(native), on_delta or (lambda t: None), cancelled, on_thinking,
+                                    tools=native and remaining > 0)
                 break
-            except (ProviderError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+            except ProviderError as exc:
                 if cancelled() or p.received:
                     raise
-                code = getattr(exc, "code", None)
-                if native and code in (400, 404, 422) and round_ == 0:
+                if (req.get("fallback_model") and exc.code in RETRY_CODES
+                        and p.name != "ollama-local" and fallback is None):
+                    local = local_fallback(req["fallback_model"])
+                    if cancelled():
+                        break
+                    fallback = dict(provider=p.name, model=p.model, http=exc.code, round=round_ + 1)
+                    local.calls, local.usage, local.limit = p.calls, list(p.usage), p.limit
+                    segments.append(dict(type="notice", text=f"{p.name} returned HTTP {exc.code}. "
+                                         f"Continuing this turn on Ollama Local · {local.model}."))
+                    p, native, convo = local, False, list(plain_convo)
+                    continue
+                if native and exc.code in (400, 404, 422) and round_ == 0:
                     native, convo = False, list(plain_convo)
                     fallback_note = "This model doesn't support tool calls. Using code blocks instead."
                     continue
-                if router.failovers and (req.get("project") or req.get("fallback_models") or os.getenv("FALLBACK_MODELS")):
-                    blocked = limit_hit = True
-                    halt = "Provider chain unavailable. Verification is incomplete."
-                    trace.record("provider_failure", http=code, timeout=_timeout(exc))
-                    break
-                if repaired and not any(r["type"] == "run" for r in segments) and code != 429:
+                if repaired and not any(r["type"] == "run" for r in segments) and exc.code != 429:
                     blocked = True
                     segments.append(dict(type="notice", text="UNEXECUTED · Provider could not complete the correction."))
                     break
@@ -854,7 +646,7 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
                     plain_convo.extend(convo[-2:])
                     continue
                 if state0.skepticism >= .85 and has_run and not second_requested and tools and remaining:
-                    successful = {s["code"].strip() for s in segments if s.get("ok") and not s.get("verification_error")}
+                    successful = {s["code"].strip() for s in segments if s.get("ok")}
                     if len(successful) == 1 and not extract_checks(text):
                         second_requested = True
                         segments.append(dict(type="notice", text="Requesting a cross-check with a different method."))
@@ -867,8 +659,6 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
         if len(calls or fenced) > CODE_RUNS_PER_ROUND:
             blocked = True
             segments.append(dict(type="notice", text="UNEXECUTED · Requests over the per-round limit were skipped."))
-            halt = "Per-round execution limit exceeded."
-            break
         if remaining == 0:
             blocked = limit_hit = True
             segments.append({"type": "notice", "text": f"UNEXECUTED · Stopped after {rounds} rounds of code runs."})
@@ -876,55 +666,37 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
             break
         remaining -= 1
         codes = [str((c.get("arguments") or {}).get("code") or "") for c in calls] if calls else fenced
-        results, outputs = [], []
-
-        def save_run(result):
-            results.append(result)
-            segments.append({"type": "run", **result})
-            on_tool(result)
-
-        for code in codes:
+        results = []
+        for code in codes[:CODE_RUNS_PER_ROUND]:
             if cancelled():
                 break
-            start_at = len(results)
-            error = execute_candidate(code, deep, trace, cancelled, save_run, repair=gate)
-            # Ordinary Python failures are feedback for the next round. An explicit
-            # repair must still satisfy its original test before chat can continue.
-            if error and (gate or len(results) == start_at or cancelled()):
-                halt = error
-                blocked = True
-                break
-            gate = None
-            # Exactly one reply per native tool id, including both passes.
-            outputs.append(result_message(results[start_at:]))
-        if halt:
-            if results:
-                turns.extend(record_runs(text, results))
-            break
+            if clean_unicode(code) != code:
+                r = dict(code=clean_unicode(code), stdout="", stderr="Invalid Unicode in Python source. Please regenerate it.",
+                         exit=1, timed_out=False, ok=False, seconds=0)
+            else:
+                r = run_code(code) if code.strip() else {
+                    "code": code, "stdout": "", "stderr": "run_python was called without code.", "exit": 1,
+                    "timed_out": False, "ok": False, "seconds": 0}
+            results.append(r)
+            segments.append({"type": "run", **r})
+            on_tool(r)
         if not results:
             turns.append({"role": "assistant", "content": text or "(stopped)"})
             break
         feedback = result_message(results)
-        if adaptive and remaining and any(r.get("verification_error") for r in results):
+        if adaptive and remaining and any(not r["ok"] for r in results):
+            guidance = "A check failed. Simplify the failing case and change methods before retrying."
             strategy = Strategy.REDUCE
-            base_system = system + "\nSimplify the failing case and change methods before retrying."
+            base_system += "\n" + guidance
         if calls:
-            calls = calls[:len(outputs)]
+            outputs = [result_message([r]) for r in results]
+            calls = calls[:len(results)]
             convo += p.tool_followup(text, calls, outputs)
         else:
             convo += [{"role": "assistant", "content": text}, {"role": "user", "content": feedback}]
         turns.extend(record_runs(text, results))
-        plain_convo.extend([dict(role="assistant", content=neutral_request(text, results)),
+        plain_convo.extend([dict(role="assistant", content=text or "Computation requested."),
                             dict(role="user", content=feedback)])
-    trace.enter("VERIFY")
-    if gate and not halt and not cancelled():
-        blocked = True
-        halt = "The failed assertion has not been retested."
-    if halt:
-        notice = "Inconclusive. " + halt
-        segments.append(dict(type="notice", text=notice))
-        texts.append(notice)
-        turns.append(dict(role="assistant", content=notice))
     if repaired and not any(r["type"] == "run" for r in segments) and not texts:
         blocked = True
         texts.append("UNEXECUTED · No result received. Verification remains inconclusive.")
@@ -940,10 +712,8 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
             "revised": revised, "seconds": time.monotonic() - start,
             "provider": p.name, "model": p.model, "thinking": thinking, "segments": segments,
             "runs": sum(1 for s in segments if s["type"] == "run")}
-    if router.failovers:
-        base.update(fallback=router.failovers[-1], failovers=router.failovers)
-    if req.get("_resumed_from"):
-        base["resumed_from"] = req["_resumed_from"]
+    if fallback:
+        base["fallback"] = fallback
     if not full.strip() and base["runs"] and not cancelled():
         # A tools-only reply can end without any prose. Keep its run cards and
         # structured history available for a user-initiated continuation.
@@ -957,8 +727,7 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
         base["ledger"] = ledger(messages[-1]["content"], "", [s for s in segments if s["type"] == "run"], [], True)
         base["inconclusive"] = True
         # Reasoning arrived but no answer: report it rather than failing silently.
-        return trace.finish({**base, "text": "", "notice": EMPTY_HINT, "checks": [], "state": None,
-                             "cancelled": False, "turns": []}, "Missing final answer.")
+        return {**base, "text": "", "notice": EMPTY_HINT, "checks": [], "state": None, "cancelled": False, "turns": []}
     if turns and turns[-1]["role"] == "user":
         blocked = True
         base["incomplete"] = True
@@ -975,26 +744,14 @@ def _chat(req, directory, on_delta, cancelled, on_thinking, on_tool):
     truncated = getattr(p, "stop_reason", "") in ("length", "max_tokens", "max_output_tokens")
     if blocked or cancelled() or truncated:
         base["recovered"] = False
-    exhausted = tools and remaining == 0
-    blocked |= (truncated or bool(cancelled()) or exhausted
-                or any(not r["ok"] or r.get("verification_error") for r in runs))
-    dual = campaign.dual_arithmetic(full, checks) if not blocked else None
-    if dual:
-        base["dual_check"] = dual
-    trace.record("post_check", checked=len(checks), dual=dual and dual["verdict"], remaining=remaining)
-    blocked |= not dual or dual["verdict"] != "supported"
+    blocked |= truncated or bool(cancelled()) or bool(runs and not runs[-1]["ok"])
     evidence = ledger(messages[-1]["content"], full, runs, checks, blocked)
-    blocked |= not campaign.answers_task(messages[-1]["content"], checks)
     if directory is not None and (checks or adaptive) and not cancelled():
         state = observe_checks(directory, p, checks, strategy if adaptive else None, blocked, runs)
-    inconclusive = blocked or any(row["status"] == "inconclusive" for row in evidence)
-    reason = halt or ("Round budget exhausted." if exhausted else
-                      "Cancelled." if cancelled() else "Incomplete response." if truncated or base.get("incomplete") else
-                      "Only individual findings are verified." if inconclusive else
-                      "Python and SQLite verified the exact integer equality and refuted the negative control.")
-    return trace.finish({**base, "text": full, "turns": turns, "checks": checks, "state": state,
-                         "ledger": evidence, "truncated": truncated, "cancelled": bool(cancelled())},
-                        reason, "inconclusive" if inconclusive else "supported")
+    return {**base, "text": full, "turns": turns, "checks": checks, "state": state,
+            "ledger": evidence, "inconclusive": any(row["status"] == "inconclusive" for row in evidence),
+            "truncated": truncated,
+            "cancelled": bool(cancelled())}
 
 
 def agent_store(directory, p):
@@ -1014,7 +771,7 @@ def observe_checks(directory, p, checks, strategy=None, blocked=False, runs=()):
             rt._event(run_id, "chat_strategy", {"strategy": strategy.value})
             if blocked or not checks:
                 rt._observation(run_id, "inconclusive", {"blocked": blocked}, True)
-            if len({(r["code"], r.get("tier")) for r in runs}) < len(runs):
+            if len({r["code"] for r in runs}) < len(runs):
                 rt._observation(run_id, "duplicate", {}, True)
         for c in checks:
             rt._observation(run_id, c["verdict"], {"claim": c["claim"], "kind": c["kind"],
@@ -1033,12 +790,7 @@ def chat_state(req, directory):
 
 
 def run(req, directory):
-    trace = campaign.Trace()
-    trace.enter("DECOMPOSE")
-    route = req if req.get("mode") == "research" and not req.get("fresh") else dict(
-        req, fallback_models=[], enable_local_fallback=False)
-    router = ProviderRouter(route, lambda event: trace.record("failover", **event), lambda: False)
-    p = router.current
+    p = Provider(**req["provider"])
     review = Provider(**req["reviewer"]) if req.get("reviewer") else None
     budget = req.get("budget", 4)
     if type(budget) is not int or not 1 <= budget <= 8:
@@ -1070,103 +822,27 @@ def run(req, directory):
     adaptive = req.get("adaptive", True)
     if type(adaptive) is not bool:
         raise ValueError("adaptive must be boolean")
-    records = ""
-    if mode == "research" and req.get("project") and not req.get("fresh"):
-        project = Projects(directory).action(dict(op="open", project=req["project"]))
-        records = campaign.context(project["campaign"])
-
-    def propose(ctx):
-        if ctx["phase"] == "hypothesize" and trace.phase == "DECOMPOSE":
-            trace.enter("ATTACK")
-        if records:
-            ctx = {**ctx, "campaign": records}
-        trace.record("propose", step=ctx["phase"], attempt=ctx.get("attempt", 0))
-        try:
-            return router.call(lambda active: active.propose(ctx), router.current.calls + 1)
-        except (ProviderError, urllib.error.URLError, TimeoutError):
-            # SearchRuntime records exception text; discard remote response bodies.
-            raise RuntimeError("Provider unavailable for " + ctx["phase"]) from None
-
-    def verify(*args):
-        trace.enter("VERIFY")
-        return verifier(*args)
     # Separate persistent state by model and condition; fresh runs for controlled comparisons.
     import hashlib
     ident = hashlib.sha256(json.dumps([p.name, p.model, adaptive]).encode()).hexdigest()
     rt = SearchRuntime(":memory:" if req.get("fresh") else str(directory / (ident + ".sqlite")))
     try:
         start = time.monotonic()
-        result = rt.search(task, propose, verify, required_checks=checks, budget=budget,
+        result = rt.search(task, p.propose, verifier, required_checks=checks, budget=budget,
                            adaptive=adaptive, negative_control=negative_control)
-        p = router.current
-        trace.run_id = result.run_id
-        if trace.phase != "VERIFY":
-            trace.record("unverified", reason="Search ended before verification.")
-        value = trace.finish({
-            "result": asdict(result), "events": rt.history(result.run_id), "failovers": router.failovers,
-            "state": asdict(rt.dynamics), "seconds": time.monotonic() - start,
-            "calls": p.calls + (review.calls if review else 0),
-            "usage": {"proposer": p.usage, "reviewer": review.usage if review else []},
-            "provider": p.name, "model": p.model, "adaptive": adaptive,
-            "strategy": "adaptive experiment" if adaptive else "fixed experiment",
-            "text": result.reason}, result.reason, result.verdict.value)
-        if not req.get("project"):
-            value["reports"] = campaign.formats(task, value)
-        return value
+        return {"result": asdict(result), "events": rt.history(result.run_id),
+                "state": asdict(rt.dynamics), "seconds": time.monotonic() - start,
+                "calls": p.calls + (review.calls if review else 0),
+                "usage": {"proposer": p.usage, "reviewer": review.usage if review else []},
+                "provider": p.name, "model": p.model, "adaptive": adaptive}
     finally:
         rt.close()
-
-
-def recheck(req, directory, cancelled, on_tool):
-    """User-initiated local repair. Imported code is inert until explicitly run."""
-    previous = campaign.repair_context(req["repair"])
-    code = req.get("python")
-    if not isinstance(code, str) or not code.strip() or len(code) > 50000:
-        raise ValueError("Enter a Python script up to 50,000 characters.")
-    deep = deep_timeout(req.get("deep_verify_timeout"))
-    task, gate = previous["task"], previous["gate"]
-    trace = campaign.Trace()
-    trace.enter("DECOMPOSE")
-    trace.record("repair", **gate)
-    trace.record("plan", rounds=1, probe_seconds=15, deep_seconds=deep, local=True)
-    trace.enter("ATTACK")
-    runs = []
-
-    def collect(result):
-        runs.append(dict(type="run", **result))
-        on_tool(result)
-
-    start = time.monotonic()
-    error = execute_candidate(code, deep, trace, cancelled, collect, repair=gate)
-    trace.enter("VERIFY")
-    reason = error or ("Cancelled." if cancelled() else
-                       "Local checks passed. The overall question remains unverified.")
-    result = trace.finish(dict(model="Local Python", strategy="local_recheck", runs=len(runs),
-        seconds=time.monotonic()-start, segments=runs, text=reason,
-        ledger=ledger(task, "", runs, [], True), checks=[]), reason)
-    if req.get("project"):
-        store = Projects(directory)
-        store.save(req["project"], task, result)
-        campaign.export(store.path.parent / "reports" / req["project"], task, result)
-    else:
-        result["reports"] = campaign.formats(task, result)
-    return result
 
 
 def handle(req, directory, on_delta=None, cancelled=lambda: False, on_thinking=lambda s: None,
            on_tool=lambda r: None):
     req = clean_unicode(req)
     action = req.get("action")
-    if action == "campaign_settings":
-        model = primary({}) if os.getenv("PRIMARY_MODEL") else None
-        chain = fallback_chain({}, Provider("openai"))
-        local = next((p["model"] for p in chain if p["name"] == "ollama-local"), "")
-        cloud = [p["name"] + ":" + p["model"] for p in chain if p["name"] != "ollama-local"]
-        return dict(primary=model, local=local, cloud=", ".join(cloud), seconds=deep_timeout())
-    if action == "format_run":
-        return campaign.formats(req["question"], req["result"])
-    if action == "recheck":
-        return recheck(req, directory, cancelled, on_tool)
     if action == "models":
         return Provider(**req["provider"]).models()
     if action == "run":
@@ -1178,44 +854,25 @@ def handle(req, directory, on_delta=None, cancelled=lambda: False, on_thinking=l
                 status = {"supported": "independently verified","refuted": "refuted"}.get(c["verdict"], "inconclusive")
                 rows.append(dict(id=claim_id(result["task"], c["claim"]), claim=c["claim"], status=status,
                                  source="experiment", detail=" ".join(e["detail"] for e in c["evidence"])))
-            value["ledger"] = rows
-            Projects(directory).save(req["project"], result["task"], value)
-            campaign.export(Path(directory) / "reports" / req["project"], result["task"], value)
+            Projects(directory).save(req["project"], result["task"],
+                dict(model=value["model"], text=result["reason"], ledger=rows, usage=value["usage"],
+                     strategy="adaptive experiment" if value["adaptive"] else "fixed experiment"))
         return value
     if action == "project":
         return Projects(directory).action(req)
     if action == "load_check":
         from appendix_b import loads
-        if isinstance(req["input"], str) and len(req["input"]) <= 2_000_000:
-            try:
-                doc = json.loads(req["input"], object_pairs_hook=campaign._unique)
-            except (ValueError, RecursionError):
-                doc = None
-            if isinstance(doc, dict) and doc.get("schema") == campaign.SCHEMA:
-                campaign.repair_context(doc)
-                return {k: doc[k] for k in ("schema", "task", "verdict", "run_id")} | {"scripts": doc["scripts"][-1:]}
         return loads(req["input"])
     if action == "check":
         from engines import check
         result = check(req["engine"], req["input"])
         result["engine"] = req["engine"]
-        if result.get("report"):
-            fact = campaign.property_finding(result["report"])
-            if fact:
-                result["findings"] = [fact]
         if req.get("project"):
             question = result["ledger"][0]["claim"] if result.get("report") else req["input"]
             Projects(directory).save(req["project"], question, result)
         return result
     if action == "chat":
-        req = {k: v for k, v in req.items() if not k.startswith("_")}
-        if "repair" in req:
-            if req.get("resume") or req.get("code") is not True:
-                raise ValueError("A repair needs a new turn with Python enabled.")
-            req["_repair"] = campaign.repair_context(req.pop("repair"))
-            if req["_repair"]["task"] != req["messages"][-1]["content"].strip():
-                raise ValueError("Repair question differs from the failed run.")
-        req["provider"] = primary(req)
+        req.pop("_prior", None)
         if req.get("project"):
             return project_chat(req, directory, lambda q, save: chat(q, directory, on_delta, cancelled, on_thinking, save), on_tool)
         return chat(req, directory, on_delta, cancelled, on_thinking, on_tool)

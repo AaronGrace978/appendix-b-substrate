@@ -1,8 +1,6 @@
 name: Android
 on:
-  workflow_call:
   push:
-    branches-ignore: [main]
     paths: ['android/**', '*.py', 'desktop/package.json', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:

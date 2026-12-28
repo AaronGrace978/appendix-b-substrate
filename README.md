@@ -21,47 +21,9 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
-## Windows 1.2.2 · Automatic retries
+## Release 1.1.0 · Reusable verification
 
-[Windows x64 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/download/v1.2.2/Appendix-B-Setup-v1.2.2-win-x64.exe) · [Other platforms (v1.2.1)](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.2.1) · [Campaign guide](CAMPAIGNS.md) · [Release notes](releases/v1.2.2.md) · [Verification guide](VERIFICATION.md)
-
-A saved project remembers which predicates passed, the bounds they cover, and where an attempted generalization failed. Start a new question in that project to reuse those results. A successful finite calculation never establishes a general conjecture.
-
-| Download | Getting started |
-|---|---|
-| Windows x64 | Run the v1.2.2 installer. It includes Python and the optional math engines. Windows may warn about the unsigned installer. |
-| macOS · Apple silicon and Intel | Open the universal ZIP. The app is ad hoc signed and unnotarized. macOS may block it. |
-| Linux x64 | On Ubuntu 24.04, install the Debian package with `sudo apt install ./Appendix-B-v1.2.1-linux-x64.deb` and open Appendix B. |
-| Android · ARM64 and x86_64 | The v1.2.1 APK is unsigned and requires signing before installation. The [signed v1.0.3 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. |
-| Python 3.10+ | Install the wheel with `python -m pip install appendix_b-1.2.2-py3-none-any.whl`. It includes the verifier, campaign tools and provider bridge. |
-
-Compare v1.2.2 downloads against [SHA256SUMS-Windows.txt](https://github.com/AaronGrace978/appendix-b-substrate/releases/download/v1.2.2/SHA256SUMS-Windows.txt). Use the v1.2.1 checksums for other platforms. The Linux and macOS apps use a local Python 3.10+ installation. Set `APPENDIX_B_PYTHON` to its full path if it is unavailable to the app. See the [desktop](desktop/README.md) and [Android](android/README.md) guides for setup.
-
-### Recover from a failed assertion
-
-In v1.2.2, Python sends failures back to the model automatically in all chat modes. The model can retry within the existing four rounds. To revisit a failed test separately, choose **Repair in new run** next to the failed Python result. To use an older campaign JSON on desktop, choose **Evidence → Open check or report**. Inspect the failing line and edit the script, then **Test locally** without a model key. With Code enabled you can also **Ask model to repair** the original script. Provider charges may apply.
-
-Each repair starts a new probe and records the original run ID. The failed test must run again. The original verdict stays **Inconclusive**. See the [repair guide](CAMPAIGNS.md#repair-a-failed-assertion).
-
-### Try a campaign without a model key
-
-From the source checkout, run
-
-```sh
-python examples/discovery_campaign.py ./study
-```
-
-The example simulates two provider failures and runs real Python checks on classes modulo 840. It saves a bounded lemma, a counterexample and 420 classes satisfying a divisibility predicate. It replays the evidence and leaves the overall Erdős–Straus question **Inconclusive**.
-
-### Run your own investigation
-
-1. Create a project and enable **Protocol** and **Code**. Open **Fallback** to set cloud backups and optionally allow an installed local Ollama model. Each backup can receive history, code and results. The next turn starts on the selected primary.
-2. Use a **Fast Probe** to test a candidate in 15 seconds. A script that reads `DEEP_VERIFY` gets a fresh longer pass only after live assertions pass. Set **Python budgets** to 60–120 seconds for Deep Verify. The default is 90.
-3. Open **Evidence** to inspect the exact transitions, failovers, scripts, stdout hashes, assertions and verdict. **Save run · JSON + Markdown** exports a matched pair. Saved projects also write the reports automatically. Only replay code you trust.
-
-The bridge accepts `PRIMARY_MODEL`, `FALLBACK_MODELS`, `ENABLE_LOCAL_FALLBACK` and `DEEP_VERIFY_TIMEOUT`. Local fallback is off by default. The [campaign guide](CAMPAIGNS.md) covers provider configuration, checkpoint records and offline replay.
-
-### Reusable verification
+[Download Appendix B for Windows x64 or the Python wheel](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.1.0) · [Verification guide](VERIFICATION.md) · [Release notes](releases/v1.1.0.md)
 
 Open **Evidence → Integer property**. Check whether n² + n + 41 is prime from 0 through 100. Python and SQLite independently find the first failure at **n = 40**, where the value is 1,681 = 41². Save the claim, bounds, assumptions, negative control and expectation. Reuse the inputs, export the evidence or replay it offline.
 
@@ -73,6 +35,10 @@ python -m appendix_b replay report.json
 ```
 
 The [SDK and CLI](VERIFICATION.md) run without third-party dependencies. A finite result covers the specified interval. For a formal proof, the optional Lean 4 adapter accepts closed comparisons and selected identities over all natural numbers. Only the displayed theorem receives the proof label.
+
+**Local fallback** is off by default. Enable it for the session and enter a trusted installed Ollama model to let desktop Chat continue after rate limits or selected server errors. It sends conversation history and tool results to the local server. The next user turn starts with the selected provider. See the [desktop guide](desktop/README.md).
+
+Check the release SHA-256 file before installation. The Windows installer is unsigned. The [signed Android 1.0.3 APK](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. The [Android guide](android/README.md) distinguishes the current source build from that APK.
 
 <details>
 <summary>Earlier improvements in 1.0.3</summary>
@@ -177,7 +143,7 @@ FIRST_QUALIFYING 10971 STEPS 267 PEAK 975400
 MAX_BELOW_CANDIDATE_(steps,n): (254, 10617)
 ```
 
-The desktop runner limits each probe to 15 seconds. An assertion-gated Deep Verify pass can run for 60–120 seconds. Both passes restrict network, process creation and file access. These safeguards address accidents. Use models you trust.
+Each Windows run is restricted: 15-second limit, no network, no process spawning, and file reads, writes and listings only inside a throwaway temp folder, so code can't read your files and send them to a cloud model. It is a guard-rail against accidents, not a security sandbox. Use models you trust.
 
 ```python
 from code_runner import run_code
@@ -337,10 +303,9 @@ flowchart LR
 | `runtime_v2.py` | Protocol runtime: decomposition, hypotheses, attacks, claim-bound evidence, verdicts, SQLite event history |
 | `behavioral.py` | Coupled substrate dynamics, strategy rotation, bounded candidate search, persistent state |
 | `appendix_b/` | Reusable integer checks, dual evaluation, Lean 4, replay and CLI |
-| `code_runner.py` | Restricted Python runner with Fast Probe, Deep Verify and live assertion records |
-| `research.py` · `campaign.py` | Project checkpoints, scoped verification, evidence exports and replay |
+| `code_runner.py` | Restricted runner for model-written code |
 | `chat_checks.py` | Independent checks for claims in free text (bounded AST arithmetic, primes, letters, Collatz, number theory) |
-| `desktop_bridge.py` | Provider routing, history-preserving failover, streaming, native tools and chat control |
+| `desktop_bridge.py` | Provider gateway: streaming, native tool calls, retries on 5xx/429, reasoning streams, chat loop |
 | `desktop/` | Electron app (context-isolated, sandboxed renderer, strict CSP) |
 | `substrate.py` | Original v0.1 substrate, unchanged for baseline comparisons |
 
@@ -352,7 +317,7 @@ python substrate.py                 # original primality-conjecture demonstratio
 python benchmark_behavioral.py      # synthetic controller-wiring benchmark (not evidence about real LLMs)
 ```
 
-A release push to `main` builds and checks the Windows installer, Python wheel, macOS and Linux apps, and Android package. The release job publishes the tested commit and checksums under the version in `desktop/package.json`.
+A release-relevant push to `main` builds the Windows installer, installs it silently on a clean runner, launch-checks it, and publishes release `v<version>` from `desktop/package.json`.
 
 ## Scope and honest limits
 
