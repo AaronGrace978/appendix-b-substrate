@@ -64,9 +64,11 @@ if DEEP_VERIFY:
     }))
 ```
 
-The first pass sets the flag to false. An executed assertion must pass. A failed assertion, an empty assertion record, a timeout, a nonzero exit or truncated stdout blocks promotion. Passing a different script cannot qualify this one. The second pass starts fresh with the flag true, with the same guards and no prior globals. Both results are recorded separately and returned to the same tool request. The controller records assertion line, column and pass/fail counts. A caught assertion failure also stops the turn. Python assertions gate execution. The independent verifier decides which facts survive.
+The first pass sets the flag to false. An executed assertion must pass. A failed assertion, an empty assertion record, a timeout, a nonzero exit or truncated stdout blocks promotion. Passing a different script cannot qualify this one. The second pass starts fresh with the flag true, with the same guards and no prior globals. Both results are recorded separately and returned to the same tool request. The controller records assertion line, column and pass/fail counts. A caught assertion failure also blocks promotion. Python assertions gate execution. The independent verifier decides which facts survive.
 
 The desktop runner isolates a child process with restricted file, network and process operations. These safeguards address accidents. Run untrusted code only in a suitable external security sandbox. Android runs the same assertion monitor in its offline Pyodide worker. Startup counts toward the worker budget.
+
+In ordinary chat, Python sends errors, failed assertions and timeouts back to the model automatically. The model can change methods in any remaining round. Each script qualifies for Deep Verify separately. Failed attempts stay in the journal and cannot supply verified findings. After the last round the model can summarize the results without executing more code.
 
 ## Repair a failed assertion
 
@@ -94,7 +96,7 @@ APPENDIX_B {"kind":"residue","claim":"(n+1)%4 = 0","modulus":840,"residues":[3,7
 
 Use up to 32 proposals per script, at most 2,500 distinct representatives per residue proposal and a modulus from 2 through 1,000,000. The 20,000-character output cap still applies. Split larger records across scripts. A malformed proposal invalidates the batch. No model-provided answer, verdict or proof label is accepted. Python and SQLite recompute the predicate and a distinct negative control, which both must refute. They share the grammar. Keep the interpretation and scope under review.
 
-Fresh **Evidence → Integer property** results also supply reusable bounded claims and witnesses. The project stores records with their verification evidence in the SQLite journal before requesting the next response. Only checked records enter the campaign context. Failed runs and unverified proposals remain visible in the journal. A failed assertion halts the turn. Exhausted rounds, unmet verification requirements, truncated replies and unsupported conclusions leave the verdict **Inconclusive**, even if individual checks succeed. After the last allowed execution round a text-only summary may still be collected. An overall supported chat verdict is restricted to a requested exact integer equality covered in full by both methods. No open question or claim of novelty is certified from prose.
+Fresh **Evidence → Integer property** results also supply reusable bounded claims and witnesses. The project stores records with their verification evidence in the SQLite journal before requesting the next response. Only checked records enter the campaign context. Failed runs and unverified proposals remain visible in the journal. Exhausted rounds, unmet verification requirements, truncated replies and unsupported conclusions leave the verdict **Inconclusive**, even if individual checks succeed. After the last allowed execution round a text-only summary may still be collected. An overall supported chat verdict is restricted to a requested exact integer equality covered in full by both methods. No open question or claim of novelty is certified from prose.
 
 ## Evidence and replay
 

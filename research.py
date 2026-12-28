@@ -49,7 +49,9 @@ def ledger(task, text, runs, checks, blocked):
     for i, run in enumerate(runs, 1):
         detail = "Exit 0. Output alone does not establish a claim." if run["ok"] else (
             "Timed out" if run["timed_out"] else "Execution failed")
-        add(f"Python run {i}", "executed" if run["ok"] else "inconclusive", detail, "runner")
+        error = run.get("verification_error")
+        add(f"Python run {i}", "executed" if run["ok"] and not error else "inconclusive",
+            error or detail, "runner")
         for fact in run.get("findings", []):
             if fact["kind"] == "residue":
                 scope = f"residues {fact['residues']} modulo {fact['modulus']}"
