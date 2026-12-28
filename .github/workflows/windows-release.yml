@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: appendix-b-windows-${{ github.ref }}
+  group: appendix-b-platforms-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -222,6 +222,12 @@ jobs:
         with:
           node-version: '24'
       - run: bash desktop/package-portable.sh ${{ matrix.platform }} ${{ matrix.arch }}
+      - name: Install and launch the sandboxed Linux build
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          test "$(stat -c '%U:%a' /opt/appendix-b/chrome-sandbox)" = root:4755
+          xvfb-run -a "/opt/appendix-b/Appendix B" --smoke-test
       - uses: actions/upload-artifact@v4
         with:
           name: Appendix-B-${{ matrix.platform }}-${{ matrix.arch }}
@@ -262,10 +268,10 @@ jobs:
             cd dist
             test -s "Appendix-B-Setup-$tag-win-x64.exe"
             test -s "appendix_b-$version-py3-none-any.whl"
-            test -s "Appendix-B-$tag-linux-x64.tar.gz"
+            test -s "Appendix-B-$tag-linux-x64.deb"
             test -s "Appendix-B-$tag-macos-universal.zip"
             test -s "Appendix-B-$tag-android-unsigned.apk"
-            sha256sum *.exe *.whl *.tar.gz *.zip *.apk > SHA256SUMS.txt
+            sha256sum *.exe *.whl *.deb *.zip *.apk > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
           notes=(--generate-notes)

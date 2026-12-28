@@ -18,8 +18,31 @@ npm exec --yes --package=@electron/packager@20.3.1 -- electron-packager "$stage/
 app="$stage/out/Appendix B-$platform-$arch"
 case "$platform" in
   linux)
-    xvfb-run -a "$app/Appendix B" --smoke-test
-    tar -czf "dist/Appendix-B-v$version-linux-$arch.tar.gz" -C "$stage/out" "Appendix B-$platform-$arch"
+    # A tar extraction cannot install Chromium's sandbox helper as root.
+    # Stage normal Debian package metadata and test the installed build in CI.
+    root="$stage/deb"
+    mkdir -p "$root/DEBIAN" "$root/opt" "$root/usr/share/applications"
+    mv "$app" "$root/opt/appendix-b"
+    cat > "$root/DEBIAN/control" <<CONTROL
+Package: appendix-b
+Version: $version
+Architecture: amd64
+Maintainer: BostonAI.io <aarongrace978@users.noreply.github.com>
+Depends: python3 (>= 3.10), libgtk-3-0 | libgtk-3-0t64, libnss3, libasound2 | libasound2t64, libgbm1, libxss1
+Description: Appendix B mathematical research lab
+CONTROL
+    cat > "$root/usr/share/applications/appendix-b.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Appendix B
+Exec="/opt/appendix-b/Appendix B"
+Icon=/opt/appendix-b/resources/app/desktop/icon.png
+Categories=Education;Science;Math;
+Terminal=false
+ENTRY
+    chmod -R a+rX,go-w "$root"
+    chmod 4755 "$root/opt/appendix-b/chrome-sandbox"
+    dpkg-deb --build --root-owner-group -Zxz -z3 "$root" "dist/Appendix-B-v$version-linux-$arch.deb"
     ;;
   darwin)
     bundle="$app/Appendix B.app"

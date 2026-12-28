@@ -31,7 +31,7 @@ A saved project remembers which predicates passed, the bounds they cover, and wh
 |---|---|
 | Windows x64 | Run the installer. It includes Python and the optional math engines. Windows may warn about the unsigned installer. |
 | macOS · Apple silicon and Intel | Open the universal ZIP. The app is ad hoc signed and unnotarized. macOS may block it. |
-| Linux x64 | Extract the tarball and run `"./Appendix B"` from the extracted folder. |
+| Linux x64 | On Ubuntu 24.04, install the Debian package with `sudo apt install ./Appendix-B-v1.2.0-linux-x64.deb` and open Appendix B. |
 | Android · ARM64 and x86_64 | The v1.2.0 APK is unsigned and requires signing before installation. The [signed v1.0.3 installer](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.0.3) remains available. |
 | Python 3.10+ | Install the wheel with `python -m pip install appendix_b-1.2.0-py3-none-any.whl`. It includes the verifier, campaign tools and provider bridge. |
 
