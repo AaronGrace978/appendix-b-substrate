@@ -8,6 +8,7 @@ import certifi
 os.environ["SSL_CERT_FILE"] = certifi.where()
 
 import desktop_bridge as bridge
+from code_runner import MONITOR, deep_timeout
 
 
 def invoke(root, payload, host):
@@ -23,13 +24,19 @@ def invoke(root, payload, host):
         elif req.get("engine") != "python":
             raise ValueError("Use the desktop math environment for external engines.")
 
-    def run(code):
+    def run(code, timeout=15, *, tier="fast_probe"):
         start = time.monotonic()
         if len(code) > 50000:
             raise ValueError("Code too long")
-        r = json.loads(str(host.executePython(code)))
-        ok = r.get("ok") is True
+        seconds = deep_timeout(timeout) if tier == "deep_verify" else 15
+        # Only the offline worker interprets this source. Keep the same live
+        # assertion accounting and gate as the desktop subprocess.
+        source = MONITOR + f"\nexecute({code!r}, {tier == 'deep_verify'})"
+        r = json.loads(str(host.executePython(source, seconds)))
+        checks = r.get("assertions", [])
+        ok = r.get("ok") is True and not any(c["failed"] for c in checks)
         return dict(code=code, stdout=str(r.get("stdout", ""))[:20000], stderr=str(r.get("stderr", ""))[:20000],
+                    tier=tier, timeout=seconds, assertions=checks, stdout_truncated=bool(r.get("truncated")),
                     ok=ok, exit=0 if ok else 1, timed_out=bool(r.get("timed_out")),
                     seconds=round(time.monotonic()-start, 3))
 

@@ -1,10 +1,14 @@
-# Appendix B 1.1 · Windows desktop lab
+# Appendix B 1.2.2 · Desktop lab
 
 ## Research tools
 
 Use **New** for a persistent local project. **Branch** copies its journal. **Leave** returns to your unsaved chat. **Evidence** contains local operations and a project delete control. Save Markdown or JSON to export your work. Reports contain questions, scripts and outputs. The selected provider gets your recent conversation, including prior tool results. Keep sensitive content out of the lab. Model state is shared across projects for each provider and model.
 
 **Adaptive** uses Protocol plus strategy selection and bounded follow-ups. Additional requests can incur charges. **Resume** restores saved execution results after a provider interruption. Script reuse places the source in the composer for review. Only enable Code for trusted models. The restricted Windows runner offers limited safeguards against accidents.
+
+With Code enabled, Python failures return to the model automatically. It can retry within the existing four rounds in any chat mode. Provider charges may apply.
+
+**Repair in new run** opens a failed assertion and its Python source. **Evidence → Open check or report** also accepts an earlier failed run JSON. **Test locally** checks your edits without a provider. **Ask model to repair** sends the original code, traceback and task to your selected provider and any enabled backups. It requires Code and an empty draft. See [repair checks](../CAMPAIGNS.md#repair-a-failed-assertion).
 
 ## Math environments
 
@@ -14,11 +18,13 @@ The Windows installer includes SymPy, NumPy, SciPy, NetworkX and Z3 for the fixe
 
 For the optional formal check, install Lean 4 and set `APPENDIX_B_LEAN` to the full path of a trusted `lean` executable. Restart the app. Try `6 * 7 = 42` or `n * (n + 1) = n^2 + n` in Evidence. A proof containing n ranges over all natural numbers.
 
-## Local fallback
+## Campaign settings
 
-Open **Local fallback** in the sidebar. Switch it on for the session and enter an installed model ID from `ollama list`. Only the model name is remembered between sessions. Start a trusted Ollama service at `127.0.0.1:11434`. The fallback uses a direct connection with redirects disabled. It checks model information and rejects known cloud tags and remote aliases. You must trust the local service and its model configuration.
+Open **Fallback** to list cloud backups in order, for example `openrouter:org/model,anthropic:model-id`. Each cloud provider needs its own credentials. Set **Allow local fallback** to add a trusted installed model on `127.0.0.1:11434`. The direct connection disables proxies and redirects and checks for remote aliases. The setting is off by default. The backups you enable receive earlier messages, scripts and results. A local primary stays local. Comparisons stay on their configured model.
 
-Desktop Chat can switch once per turn, following normal retries for HTTP 429, 500, 502, 503, 504 or 529 before a response starts. It sends the conversation and execution results to the local model. Provider credentials, private reasoning and provider-specific tool IDs stay out of the fallback context. It preserves remaining rounds and uses explicit Python run blocks if Code is on. Review the notice and actual model in the reply. A subsequent user turn returns to the original provider, including project context. Select Ollama Local as the main provider to stay local. Experiments and benchmark comparisons keep their configured models.
+**Python budgets** sets Deep Verify to 60–120 seconds. A 15-second probe must pass live assertions on the same source before the longer run. **Evidence** shows the controller trace and exports both JSON and Markdown. The [campaign guide](../CAMPAIGNS.md) describes the checkpoint format, privacy, environment settings and replay.
+
+Windows bundles Python. Linux and macOS require Python 3.10+ on the machine. Use `APPENDIX_B_PYTHON` for a non-default interpreter. macOS downloads are ad hoc signed without Apple notarization.
 
 ## Running from source
 
@@ -68,7 +74,7 @@ the provider's catalog; pick **Custom model ID…** to type one. **Protocol** pr
 prompt that asks the model to answer as DECOMPOSE / ATTACK / VERIFY / CONCLUDE; the headings
 are badged in the reply. This is a prompting aid, not verification.
 
-## Windows release
+## Platform release
 
 Pushing to `main` builds a Windows x64 installer (Electron + private Python runtime), installs it
 silently on the CI runner, launch-checks it, and publishes it as release `v<version>` using the

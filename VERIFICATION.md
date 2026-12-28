@@ -12,10 +12,10 @@ In the desktop app choose **Evidence → Integer property → Check locally**. T
 
 ## Install the SDK and CLI
 
-Use Python 3.10 or newer. Download the wheel and compare its SHA-256 with the checksum in the [release](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.1.0). From the download directory run the first command below. For a source checkout, use `python -m pip install .` instead.
+Use Python 3.10 or newer. Download the wheel and compare its SHA-256 with the checksum in the [release](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.2.2). From the download directory run the first command below. For a source checkout, use `python -m pip install .` instead.
 
 ```sh
-python -m pip install appendix_b-1.1.0-py3-none-any.whl
+python -m pip install appendix_b-1.2.2-py3-none-any.whl
 appendix-b example > check.json
 appendix-b verify check.json -o report.json
 appendix-b replay report.json

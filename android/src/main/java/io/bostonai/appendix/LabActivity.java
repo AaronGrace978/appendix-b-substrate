@@ -137,7 +137,10 @@ public class LabActivity extends Activity {
     }
     @Override protected void onDestroy(){ cancelled=true; queue.shutdownNow(); super.onDestroy(); }
     public boolean stopped(){return cancelled || isDestroyed();}
-    public String executePython(String source) throws InterruptedException {return new OfflineRunner(this).run(source);}
+    public String executePython(String source) throws InterruptedException {return executePython(source,15);}
+    public String executePython(String source,int seconds) throws InterruptedException {
+        return new OfflineRunner(this).run(source,seconds);
+    }
     public void delta(String chunk){
         buffer.append(chunk);
         long now=SystemClock.elapsedRealtime();
@@ -213,13 +216,16 @@ public class LabActivity extends Activity {
             }).show();
     }
     private void ask(String question,boolean resume){
+        ask(question,resume,null);
+    }
+    private void ask(String question,boolean resume,JSONObject repair){
         if(busy||question.isEmpty()||project==null)return;
         if(model.isEmpty()||key.isEmpty()){configure();return;}
         prompt.setEnabled(false);
         page="Chat";draw();
         text(card(),question,16,MINT,true); live=text(card(),"Connecting…",15,INK,false);bottom();
         request(obj("action","chat","project",pid,"provider",config(),"protocol",protocol,"adaptive",adapt,
-                "code",coding,"resume",resume,"messages",new JSONArray().put(obj("role","user","content",question))),
+                "code",coding,"resume",resume,"repair",repair,"messages",new JSONArray().put(obj("role","user","content",question))),
                 r->{ if(!resume && value(prompt).equals(question))prompt.setText(""); open(pid); });
     }
     private void projects(){ if(!busy){page="Projects"; draw();} }
@@ -317,7 +323,7 @@ public class LabActivity extends Activity {
                 else for(int j=0;j<segments.length();j++){
                     JSONObject s=segments.optJSONObject(j);
                     if(s.optString("type").equals("run")){
-                        boolean ok=s.optBoolean("ok");
+                        boolean ok=s.optBoolean("ok") && !s.has("verification_error");
                         button(c,s.optBoolean("timed_out")?"! Python timed out  ·  inspect partial output":
                             ok?"✓ Python executed  ·  inspect":"! Python failed  ·  inspect",ok?MINT:RED,
                             ()->inspect(s));
@@ -341,6 +347,21 @@ public class LabActivity extends Activity {
                 button(c,"Export report",PURPLE,()->saveDocument(report.toString(),"Appendix-B-report.json"));
             }
             if(item.optString("status").equals("paused"))button(c,"Resume from checkpoint",AMBER,()->ask(q,true));
+            if("inconclusive".equals(r.optString("verdict")) && r.has("run_id")){
+                JSONArray parts=r.optJSONArray("segments");
+                if(parts!=null)for(int j=parts.length()-1;j>=0;j--){
+                    JSONObject s=parts.optJSONObject(j);
+                    if(!"run".equals(s.optString("type")))continue;
+                    JSONArray assertions=s.optJSONArray("assertions");
+                    if(assertions!=null)for(int k=0;k<assertions.length();k++){
+                        if(assertions.optJSONObject(k).optInt("failed")>0){
+                            button(c,"Repair in new run",AMBER,()->repair(q,r.optString("run_id"),s));
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
         }
         if(!evidence && items.length()>0)bottom();
     }
@@ -349,6 +370,29 @@ public class LabActivity extends Activity {
             prompt.setText(question);prompt.setSelection(question.length());prompt.requestFocus();
         });
         v.setGravity(Gravity.CENTER_VERTICAL);
+    }
+    private void repair(String question,String previous,JSONObject script){
+        if(busy)return;
+        JSONObject doc=obj("schema","appendix-b/campaign-run/v1","run_id",previous,
+            "verdict","inconclusive","task",question,"scripts",new JSONArray().put(script));
+        LinearLayout panel=stack(null,false);pad(panel,16,8);
+        TextView error=text(panel,script.optString("stderr"),12,RED,false);
+        error.setMaxLines(4);
+        EditText source=field(panel,"Python source",script.optString("code"));
+        source.setTypeface(Typeface.MONOSPACE);source.setTextSize(13);source.setMaxLines(9);
+        source.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        text(panel,"Test locally runs the editor contents. Only run code you trust. Ask model sends the original task, script and error with project context. Charges may apply.",13,PALE,false);
+        new AlertDialog.Builder(this).setTitle("Repair in new run").setView(panel)
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Test locally",(d,i)->request(obj("action","recheck","project",pid,
+                "repair",doc,"python",source.getText().toString()),v->open(pid)))
+            .setNeutralButton("Ask model",(d,i)->{
+                if(!coding)show("Enable Python before asking the model to repair code.");
+                else if(!source.getText().toString().equals(script.optString("code")))show("Test edits locally, or reopen to send the original.");
+                else if(!value(prompt).isEmpty())show("Save or send your draft first.");
+                else ask(question,false,doc);
+            }).show();
     }
     private void inspect(JSONObject s){
         String source=s.optString("code");
@@ -399,7 +443,7 @@ public class LabActivity extends Activity {
             });
         });
         LinearLayout d=card();text(d,"Research settings",19,INK,true);
-        text(d,"Tap the mode below the chat box to cycle Adaptive, Protocol and Standard. Python runs use an offline worker with a 15 s limit. A successful run does not certify a conclusion.",14,PALE,false);
+        text(d,"Tap the mode below the chat box to cycle Adaptive, Protocol and Standard. Offline Python probes get 15 seconds. Scripts using DEEP_VERIFY can run again for 90 seconds after a passing assertion. Successful execution alone cannot certify a conclusion.",14,PALE,false);
         if(!model.isEmpty())request(obj("action","state","provider",config()),r->{
             JSONObject state=(JSONObject)r;
             for(String k:new String[]{"curiosity","skepticism","confidence","resolve","strain","surprise","stagnation"}){
