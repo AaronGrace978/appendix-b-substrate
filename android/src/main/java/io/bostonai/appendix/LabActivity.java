@@ -52,6 +52,82 @@ public class LabActivity extends Activity {
         if(parent!=null)parent.addView(v,new LinearLayout.LayoutParams(-1,-2));
         return v;
     }
+    void drawFigure(LinearLayout parent,JSONObject figure){
+        JSONArray points=figure.optJSONArray("points"), edges=figure.optJSONArray("edges");
+        boolean graph=edges!=null;
+        int n=points.length();
+        float[] x=new float[n], y=new float[n];
+        int[] colors=new int[n];
+        for(int i=0;i<n;i++){
+            JSONArray p=points.optJSONArray(i);
+            x[i]=(float)p.optDouble(0);
+            y[i]=(float)p.optDouble(1);
+            colors[i]=Color.parseColor(p.optString(3));
+        }
+        text(parent,figure.optString("summary"),14,MINT,true);
+        TextView info=text(parent,graph?"Tap a vertex to inspect its neighbors":"Tap a sample to inspect its value",13,PALE,false);
+        View chart=new View(this){
+            final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+            int selected=-1;
+            float scale(){return Math.min(getWidth()/320f,getHeight()/240f);}
+            @Override protected void onDraw(Canvas c){
+                float s=scale();
+                c.translate(getWidth()/2f,getHeight()/2f);
+                c.scale(s,s);
+                c.translate(-160,-120);
+                pen.setStyle(Paint.Style.FILL);
+                pen.setStrokeWidth(1);
+                if(graph){
+                    for(int i=0;i<edges.length();i++){
+                        JSONArray e=edges.optJSONArray(i);
+                        int a=e.optInt(0), b=e.optInt(1);
+                        pen.setColor(a==selected||b==selected?MINT:0xff64788f);
+                        c.drawLine(x[a],y[a],x[b],y[b],pen);
+                    }
+                }else{
+                    pen.setColor(EDGE);
+                    for(int j=24;j<=216;j+=96)c.drawLine(16,j,304,j,pen);
+                    pen.setColor(MINT);
+                    pen.setStrokeWidth(2);
+                    for(int i=1;i<n;i++)c.drawLine(x[i-1],y[i-1],x[i],y[i],pen);
+                }
+                float radius=graph?Math.min(10,280f/n):3;
+                pen.setTextAlign(Paint.Align.CENTER);
+                pen.setTextSize(9);
+                if(graph||n<=48)for(int i=0;i<n;i++){
+                    pen.setColor(colors[i]);
+                    c.drawCircle(x[i],y[i],radius,pen);
+                    if(graph&&radius>=7){
+                        pen.setColor(BASE);
+                        c.drawText(String.valueOf(i),x[i],y[i]+3,pen);
+                    }
+                }
+                if(selected>=0){
+                    pen.setColor(INK);
+                    pen.setStyle(Paint.Style.STROKE);
+                    c.drawCircle(x[selected],y[selected],radius+3,pen);
+                }
+            }
+            @Override public boolean onTouchEvent(MotionEvent event){
+                if(event.getAction()==MotionEvent.ACTION_UP){
+                    float px=(event.getX()-getWidth()/2f)/scale()+160;
+                    float py=(event.getY()-getHeight()/2f)/scale()+120;
+                    double best=Double.MAX_VALUE;
+                    for(int i=0;i<n;i++){
+                        double d=Math.hypot(px-x[i],graph?py-y[i]:0);
+                        if(d<best){best=d;selected=i;}
+                    }
+                    info.setText(points.optJSONArray(selected).optString(2));
+                    invalidate();
+                    performClick();
+                }
+                return true;
+            }
+        };
+        chart.setContentDescription(figure.optString("summary"));
+        parent.addView(chart,parent.indexOfChild(info),new LinearLayout.LayoutParams(-1,dp(240)));
+    }
+
     private void flex(View v){ v.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1)); }
     private TextView text(LinearLayout parent,String s,int size,int color,boolean bold){
         TextView v=new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(color);
@@ -321,6 +397,8 @@ public class LabActivity extends Activity {
                         button(c,s.optBoolean("timed_out")?"! Python timed out  ·  inspect partial output":
                             ok?"✓ Python executed  ·  inspect":"! Python failed  ·  inspect",ok?MINT:RED,
                             ()->inspect(s));
+                        JSONArray figures=s.optJSONArray("figures");
+                        if(figures!=null)for(int k=0;k<figures.length();k++)drawFigure(c,figures.optJSONObject(k));
                     } else text(c,s.optString("text"),15,s.optString("type").equals("notice")?AMBER:INK,false).setTextIsSelectable(true);
                 }
             }

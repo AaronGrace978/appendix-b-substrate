@@ -138,6 +138,9 @@ header{display:flex;gap:10px;align-items:center;padding:12px 20px;border-bottom:
 .run pre{margin:0;padding:8px 14px 12px;overflow-x:auto;white-space:pre;font:12px/1.55 var(--mono);color:#cfe3f0;max-height:300px;overflow-y:auto}
 .run .out{border-top:1px solid var(--line);color:#e6edf5}
 .run .err{border-top:1px solid var(--line);color:#ffb4ad}
+.run .research{margin:0;padding:14px;background:var(--panel);border-block:1px solid var(--line)}
+.research figcaption{font:600 12px/1.6 var(--mono);color:var(--teal)}
+.research svg{display:block;margin:8px auto;width:min(100%,460px);cursor:crosshair}
 .run.pending .st{color:var(--amber)}
 .typing span{display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;background:var(--teal);animation:blink 1s infinite}
 .typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
@@ -248,7 +251,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
 </head>
 <body>
 <aside>
-  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.1.0</small></div></div>
+  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.3.0</small></div></div>
   <nav role="tablist">
     <button role="tab" id="tabChat" aria-selected="true" data-view="chatView"><i></i>Chat</button>
     <button role="tab" id="tabEvidence" aria-selected="false" data-view="evidenceView"><i></i>Evidence</button>

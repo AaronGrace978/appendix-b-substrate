@@ -535,6 +535,13 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                     "Do not request tools or code runs. Identify any unfinished checks as inconclusive.\n\n"
                     + base_system)
         prompt = (TOOL_PROMPT if native_ else CODE_PROMPT).format(rounds=rounds)
+        prompt += (
+            "\nFor graph constructions and numerical trends, automatically draw your computed result "
+            "in Python with import json and a single output line per figure: "
+            'print(json.dumps(dict(type="graph", vertices=n, edges=list(edges)))) for a simple undirected '
+            'graph on 0..n-1 (optional colors=list of integer colors in vertex order), or '
+            'print(json.dumps(dict(type="plot", values=list(ys)))) for evenly spaced samples. '
+            "Use actual run data. A valid coloring only gives an upper bound.")
         if req.get("protocol"):
             prompt += "\n" + PROTOCOL_WITH_CODE
         prompt += (f"\nPython rounds remaining: {remaining}. Each run starts fresh and has 15 seconds. "
@@ -678,8 +685,14 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                     "code": code, "stdout": "", "stderr": "run_python was called without code.", "exit": 1,
                     "timed_out": False, "ok": False, "seconds": 0}
             results.append(r)
-            segments.append({"type": "run", **r})
-            on_tool(r)
+            segment = {"type": "run", **r}
+            if "{" in r["stdout"]:
+                from appendix_b.figures import figures
+                drawings = list(figures(r["stdout"]))
+                if drawings:
+                    segment["figures"] = drawings
+            segments.append(segment)
+            on_tool(segment)
         if not results:
             turns.append({"role": "assistant", "content": text or "(stopped)"})
             break

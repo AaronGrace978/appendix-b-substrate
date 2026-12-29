@@ -268,6 +268,72 @@ function renderChecks(checks, col) {
 const RUN_RE = /```[ \t]*(?:python|py)[ \t]+run[ \t]*\n[\s\S]*?(?:```|$)/gi;
 const proseOf = text => String(text || '').replace(/^\[ran code\]$/gim,'[Unconfirmed model text]').replace(RUN_RE, '').replace(/\n{3,}/g, '\n\n').trim();
 
+function drawFigure(parent, figure) {
+  const {kind, summary, points, edges} = figure;
+  const graph = kind === 'graph';
+  const panel = el('figure', 'research', null, parent);
+  el('figcaption', '', summary, panel);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 320 240');
+  svg.setAttribute('aria-label', summary);
+  svg.setAttribute('tabindex', '0');
+  panel.append(svg);
+  function shape(name, attrs) {
+    const item = document.createElementNS(svg.namespaceURI, name);
+    for (const [k,v] of Object.entries(attrs)) item.setAttribute(k, v);
+    svg.append(item);
+    return item;
+  }
+  if (graph) {
+    for (const [a,b] of edges) {
+      shape('line', {x1:points[a][0], y1:points[a][1], x2:points[b][0], y2:points[b][1], stroke:'#64788f'});
+    }
+  } else {
+    for (const y of [24,120,216]) shape('line', {x1:16, x2:304, y1:y, y2:y, stroke:'#253446'});
+    shape('polyline', {points:points.map(([x,y])=>x+','+y).join(' '), fill:'none', stroke:points[0][3], 'stroke-width':2});
+  }
+  const radius = graph ? Math.min(10, 280/points.length) : 3;
+  if (graph || points.length <= 48) points.forEach(([x,y,label,color], i) => {
+    shape('circle', {cx:x, cy:y, r:radius, fill:color});
+    if (graph && radius >= 7) {
+      shape('text', {x, y:y+3, 'text-anchor':'middle', fill:'#090e15', 'font-size':9}).textContent = i;
+    }
+  });
+  const ring = shape('circle', {r:radius+3, fill:'none', stroke:'white', visibility:'hidden'});
+  const info = el('div', 'muted', graph ? 'Select a vertex to inspect its neighbors' : 'Select a sample to inspect its value', panel);
+  info.setAttribute('aria-live','polite');
+  let selected = -1;
+  function inspect(i) {
+    selected = i;
+    const [x,y,label] = points[i];
+    ring.setAttribute('cx',x);
+    ring.setAttribute('cy',y);
+    ring.setAttribute('visibility','visible');
+    info.textContent = label;
+    if (graph) {
+      const adjacent = [];
+      edges.forEach(([a,b], j) => {
+        const hit = a === i || b === i;
+        svg.children[j].setAttribute('stroke', hit ? '#62ebd1' : '#334558');
+        if (hit) adjacent.push(a === i ? b : a);
+      });
+      if (adjacent.length) info.textContent += ' · neighbors ' + adjacent.join(', ');
+    }
+  }
+  svg.onclick = e => {
+    const p = new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    const distance = ([x,y]) => (x-p.x)**2 + (graph ? (y-p.y)**2 : 0);
+    inspect(points.reduce((best,pt,i) => distance(pt)<distance(points[best]) ? i : best, 0));
+  };
+  svg.onkeydown = e => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const n = points.length;
+      inspect(selected < 0 ? 0 : (selected + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n);
+    }
+  };
+}
+
 function runCard(r, pending = false) {
   const card = document.createElement('div');
   card.className = 'run ' + (pending ? 'pending' : r.ok ? 'ok' : 'fail');
@@ -278,7 +344,15 @@ function runCard(r, pending = false) {
   const d = el('details', '', null, card); el('summary', '', 'code', d);
   el('pre', '', (r.code || '').replace(/\n$/, ''), d);
   if (!pending) {
-    el('pre', 'out', r.stdout || '(no output)', card);
+    if (r.figures?.length) {
+      const lines = new Set(r.figures.map(f => f.line));
+      const other = r.stdout.split('\n').filter((_,i) => !lines.has(i)).join('\n');
+      if (other.trim()) el('pre', 'out', other, card);
+      for (const figure of r.figures) drawFigure(card, figure);
+      const raw = el('details', '', null, card);
+      el('summary', '', 'raw output', raw);
+      el('pre', 'out', r.stdout, raw);
+    } else el('pre', 'out', r.stdout || '(no output)', card);
     if (r.stderr && r.stderr.trim()) el('pre', 'err', r.stderr.trim(), card);
   }
   const reuse = el('button','ghost','Reuse script',d);

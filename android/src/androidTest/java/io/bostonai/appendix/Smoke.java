@@ -49,6 +49,18 @@ public class Smoke extends Instrumentation {
             waitFor("Replay matched",false);
             JSONObject run=new JSONObject(screen.executePython("from fractions import Fraction\nprint(Fraction(6,7)*49)"));
             if(!run.optBoolean("ok")||!"42".equals(run.optString("stdout").trim()))throw new Exception(run.toString());
+            JSONObject figure=new JSONObject("{\"kind\":\"graph\",\"summary\":\"2 vertices\","+
+                "\"points\":[[160,16,\"A\",\"#62ebd1\"],[160,224,\"B\",\"#62ebd1\"]],\"edges\":[[0,1]]}");
+            runOnMainSync(()->{
+                android.widget.LinearLayout panel=new android.widget.LinearLayout(screen);
+                screen.drawFigure(panel,figure);
+                View chart=panel.getChildAt(1);
+                chart.layout(0,0,320,240);
+                chart.draw(new android.graphics.Canvas(android.graphics.Bitmap.createBitmap(320,240,
+                    android.graphics.Bitmap.Config.ARGB_8888)));
+                chart.dispatchTouchEvent(MotionEvent.obtain(0,0,MotionEvent.ACTION_UP,160,16,0));
+                if(find(panel,"A")==null)throw new AssertionError("Graph inspection failed");
+            });
             JSONObject slow=new JSONObject(screen.executePython("print('checkpoint')\nwhile True: pass"));
             if(slow.optBoolean("ok")||!slow.optBoolean("timed_out")||
                 !"checkpoint".equals(slow.optString("stdout").trim()))throw new Exception(slow.toString());

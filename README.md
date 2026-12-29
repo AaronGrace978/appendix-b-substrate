@@ -21,6 +21,23 @@ With credit to [DinoClaw](https://github.com/AaronGrace978/DinoClaw).
 
 ---
 
+## Research branch · Inline figures
+
+With **Code** on, ask for a graph construction or a numerical trend. The model can draw it from Python output in the same turn. Select a vertex or sample in chat to inspect it. Open the run for source and raw data. Saved projects keep the figures.
+
+The shared bridge recognizes one JSON object per line. For example, a Python run can print
+
+```python
+import json
+edges = [(i, (i + 1) % 5) for i in range(5)]
+print(json.dumps(dict(type="graph", vertices=5, edges=edges, colors=[0, 1, 0, 1, 2])))
+print(json.dumps(dict(type="plot", values=[n*(n+1)//2 for n in range(20)])))
+```
+
+Use a simple undirected graph with vertices numbered from zero, up to 512 vertices per drawing. Optional colors are integer labels in vertex order. Plots use evenly spaced samples starting at index zero. Unrecognized output stays as text. The app checks supplied colors against the edges. This alone cannot establish a minimum coloring.
+
+[Windows and Android release notes](releases/v1.3.0.md)
+
 ## Release 1.1.0 · Reusable verification
 
 [Download Appendix B for Windows x64 or the Python wheel](https://github.com/AaronGrace978/appendix-b-substrate/releases/tag/v1.1.0) · [Verification guide](VERIFICATION.md) · [Release notes](releases/v1.1.0.md)
