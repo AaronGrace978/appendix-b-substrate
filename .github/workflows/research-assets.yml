@@ -1,0 +1,51 @@
+name: Stage tested Research assets
+on:
+  push:
+    branches: [staging/research-v1.3.1]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: 12ccb90a6a60a9a114ffd5af09cd8f2e3305e5ac
+    steps:
+      - name: Wait for both Research builds
+        run: |
+          for id in 52434473041 52434471510; do
+            url="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+            while true; do
+              run=$(gh api "$url")
+              jq -e --arg sha "$SHA" '.head_sha==$sha and .head_branch=="Research"' <<<"$run"
+              if jq -e '.status=="completed"' <<<"$run"; then
+                jq -e '.conclusion=="success"' <<<"$run"
+                break
+              fi
+              sleep 20
+            done
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: Android-unsigned
+          run-id: 52434473041
+          github-token: ${{ github.token }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: Appendix-B-Windows-x64
+          run-id: 52434471510
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Add checked binaries to draft
+        working-directory: dist
+        run: |
+          set -eu
+          gh release view v1.3.1 -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish | jq -e --arg sha "$SHA" '.isDraft and .targetCommitish==$sha'
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq AppendixB-release-unsigned.apk
+          mv AppendixB-release-unsigned.apk Appendix-B-v1.3.1-android-unsigned.apk
+          sha256sum *.apk *.exe | tee SHA256SUMS.txt
+          gh release upload v1.3.1 -R "$GITHUB_REPOSITORY" *.apk *.exe SHA256SUMS.txt
