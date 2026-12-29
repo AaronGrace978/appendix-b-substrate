@@ -103,7 +103,11 @@ def find_runs(text: str) -> list[str]:
 
 
 def _cap(s: str) -> str:
-    return s if len(s) <= OUTPUT_CAP else s[:OUTPUT_CAP] + f"\n… [truncated {len(s) - OUTPUT_CAP} characters]"
+    if len(s) <= OUTPUT_CAP:
+        return s
+    # Keep final results after long enumerations as well as early checkpoints.
+    half = OUTPUT_CAP // 2
+    return s[:half] + f"\n… [truncated {len(s) - OUTPUT_CAP} characters] …\n" + s[-half:]
 
 
 def clean_traceback(text: str) -> str:
@@ -127,10 +131,10 @@ def run_code(code: str, timeout: float = TIMEOUT, python: str | None = None) -> 
         Path(work, "guard.py").write_text(GUARD, encoding="utf-8")
         flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
         env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "WINDIR")}
-        env.update({"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "NO_PROXY": "*"})
+        env.update({"PYTHONDONTWRITEBYTECODE": "1", "NO_PROXY": "*"})
         try:
             # Preserve printed checkpoints if the process is killed at the time limit.
-            proc = subprocess.run([python or sys.executable, "-I", "-S", "-u", "guard.py"], cwd=work, env=env,
+            proc = subprocess.run([python or sys.executable, "-I", "-X", "utf8", "-S", "-u", "guard.py"], cwd=work, env=env,
                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
                                   creationflags=flags)
             out, err, code_ = proc.stdout, proc.stderr, proc.returncode
@@ -143,12 +147,32 @@ def run_code(code: str, timeout: float = TIMEOUT, python: str | None = None) -> 
             "ok": code_ == 0 and not timed_out, "seconds": round(time.monotonic() - start, 3)}
 
 
+def _model_output(stdout):
+    """Summarize runs of indexed diagnostic rows only in provider feedback."""
+    if len(stdout) < 2000:
+        return stdout
+    from itertools import groupby
+    def series(line):
+        match = re.match(r"([A-Za-z_]\w*)\s+\d+\s", line)
+        return match[1] if match else None
+
+    out = []
+    for name, rows in groupby(stdout.split("\n"), series):
+        rows = list(rows)
+        if name and len(rows) > 20 and all("{" not in line for line in rows):
+            rows = rows[:3] + [f"[{len(rows)-6} {name} rows omitted from model feedback]"] + rows[-3:]
+        out.extend(rows)
+    return "\n".join(out)
+
+
 def result_message(results: list[dict]) -> str:
     """Format run results as the next user turn for the model."""
     parts = []
     for i, r in enumerate(results, 1):
         status = "timed out, partial output only" if r["timed_out"] else ("ok" if r["ok"] else f"exit code {r['exit']}")
-        body = f"[code run {i}: {status}, {r['seconds']} s]\nstdout:\n```\n{r['stdout'] or '(empty)'}\n```"
+        body = f"[code run {i}: {status}, {r['seconds']} s]\nstdout:\n```\n{_model_output(r['stdout']) or '(empty)'}\n```"
+        for facts in r.get("graph_facts", []):
+            body += "\nComputed from printed edges: " + facts
         if r["stderr"].strip():
             body += f"\nstderr:\n```\n{r['stderr']}\n```"
         parts.append(body)

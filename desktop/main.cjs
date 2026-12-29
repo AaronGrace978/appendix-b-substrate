@@ -130,6 +130,16 @@ app.whenReady().then(async () => {
   await win.loadFile(path.join(__dirname, 'index.html'));
   if (process.argv.includes('--smoke-test')) {
     const ui = await win.webContents.executeJavaScript("document.title.includes('Appendix B') && !!window.lab && document.querySelector('.brand img').naturalWidth > 0 && !!document.getElementById('run') && !!document.getElementById('compute').onclick && !!document.getElementById('loadCheck').onclick");
+    const scrollable = await win.webContents.executeJavaScript(`(() => {
+      document.getElementById('tabEvidence').click();
+      const ledger = document.getElementById('ledger');
+      const card = document.createElement('div');
+      card.className = 'result';
+      card.textContent = 'Long evidence entry '.repeat(3000);
+      ledger.replaceChildren(card);
+      ledger.scrollTop = ledger.scrollHeight;
+      return ledger.scrollTop > 0 && card.scrollHeight <= card.clientHeight + 1;
+    })()`);
     const py = spawnSync(pythonExecutable(), ['-c', 'import sqlite3, ssl; print("ready")'], {windowsHide: true, timeout: 10000, encoding: 'utf8'});
     let served = false;
     try { served = await Promise.race([Promise.all([bridge({action:'ping'}),bridge({action:'project',op:'list'}),
@@ -140,7 +150,7 @@ app.whenReady().then(async () => {
       .then(([v,projects,result,check]) => v === 'pong' && Array.isArray(projects) &&
         result.checks[0].verdict === 'refuted' && check.report.counterexample.n === 40 &&
         check.report.versions.appendix_b === app.getVersion()), new Promise(r => setTimeout(() => r(false), 20000))]); } catch { served = false; }
-    app.exit(ui && py.status === 0 && py.stdout.trim() === 'ready' && served ? 0 : 1);
+    app.exit(ui && scrollable && py.status === 0 && py.stdout.trim() === 'ready' && served ? 0 : 1);
   }
 }).catch(err => { console.error(err); app.exit(1); });
 app.on('window-all-closed', () => app.quit());

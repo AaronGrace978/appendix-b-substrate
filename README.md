@@ -36,7 +36,11 @@ print(json.dumps(dict(type="plot", values=[n*(n+1)//2 for n in range(20)])))
 
 Use a simple undirected graph with vertices numbered from zero, up to 512 vertices per drawing. Optional colors are integer labels in vertex order. Plots use evenly spaced samples starting at index zero. Unrecognized output stays as text. The app checks supplied colors against the edges. This alone cannot establish a minimum coloring.
 
-[Windows and Android release notes](releases/v1.3.0.md)
+A label such as `SUBSTRATE_GRAPH` or `PLOT_JSON` can precede the JSON. Supply `target_degree` on a graph to see the lower bound from missing endpoints. This bound alone says nothing about chromaticity.
+
+For an Adaptive search, print `print("CHECKPOINT", json.dumps(dict(best=best, step=step)))`. Start a subsequent Python snippet with `# load checkpoint` on a line by itself to access the latest complete dictionary as `state` within this turn or on project resume. Each snippet still runs in a fresh process. Include the actual best candidate in the dictionary.
+
+[Windows and Android release notes](releases/v1.3.1.md)
 
 ## Release 1.1.0 · Reusable verification
 
@@ -124,7 +128,7 @@ Keys stay in memory only and are never written to disk.
 
 ## Models that run code
 
-With **Code** on, the model gets a `run_python` tool. The app runs each call in a fresh, restricted Python process, sends the output back, and the model carries on, for up to 4 rounds per reply.
+With **Code** on, the model gets a `run_python` tool. The app runs each call in a fresh, restricted Python process, sends the output back, and the model carries on, for up to 4 rounds per reply by default. In Adaptive, a new JSON checkpoint can extend this to 8 rounds. Extra provider calls can cost money.
 
 <p align="center"><img src="assets/appendix-b-code-run.png" width="620" alt="A Python run card in Appendix B: the code, then its output, ending with FIRST_QUALIFYING 10971 STEPS 267 and ALL_TRANSITIONS_VALID True"></p>
 

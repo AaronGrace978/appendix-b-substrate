@@ -273,6 +273,7 @@ function drawFigure(parent, figure) {
   const graph = kind === 'graph';
   const panel = el('figure', 'research', null, parent);
   el('figcaption', '', summary, panel);
+  if (figure.facts) el('div', 'muted', figure.facts, panel);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 320 240');
   svg.setAttribute('aria-label', summary);

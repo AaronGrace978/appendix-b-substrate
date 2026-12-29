@@ -49,6 +49,12 @@ def ledger(task, text, runs, checks, blocked):
         detail = "Exit 0. Output alone does not establish a claim." if run["ok"] else (
             "Timed out" if run["timed_out"] else "Execution failed")
         add(f"Python run {i}", "executed" if run["ok"] else "inconclusive", detail, "runner")
+        for j, figure in enumerate(run.get("figures", []), 1):
+            if figure["kind"] == "graph":
+                status = "refuted" if figure.get("coloring_valid") is False else "independently verified"
+                add(f"Python run {i} · graph {j} · printed edge list and supplied coloring",
+                    status if run["ok"] else "inconclusive",
+                    figure["summary"] + " · " + figure.get("facts", ""), "graph")
     for check in checks:
         status = {"supported": "independently verified", "refuted": "refuted"}.get(check["verdict"], "inconclusive")
         add(check["claim"], status, check["detail"], check["kind"])
@@ -132,6 +138,10 @@ class Projects:
             # the existing resume action without changing stored evidence on open.
             for item in info["items"]:
                 segments = item["result"].get("segments", [])
+                for segment in segments:
+                    if segment.get("type") == "run" and not segment.get("figures"):
+                        from appendix_b.figures import attach_figures
+                        attach_figures(segment)
                 if (segments and segments[-1].get("type") == "notice" and
                         segments[-1].get("text", "").startswith("UNEXECUTED · Stopped after ") and
                         any(s.get("type") == "run" for s in segments)):

@@ -65,6 +65,7 @@ public class LabActivity extends Activity {
             colors[i]=Color.parseColor(p.optString(3));
         }
         text(parent,figure.optString("summary"),14,MINT,true);
+        if(figure.has("facts"))text(parent,figure.optString("facts"),13,PALE,false);
         TextView info=text(parent,graph?"Tap a vertex to inspect its neighbors":"Tap a sample to inspect its value",13,PALE,false);
         View chart=new View(this){
             final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -457,6 +457,19 @@ CODE_ROUNDS = 4
 CODE_RUNS_PER_ROUND = 3
 
 
+def last_checkpoint(runs):
+    """Recover the most recent complete JSON state, including on project resume."""
+    for run in reversed(runs):
+        for line in reversed(run.get("stdout", "").split("\n")):
+            if line.startswith("CHECKPOINT "):
+                try:
+                    state = json.loads(line[11:])
+                    if isinstance(state, dict):
+                        return json.dumps(state, separators=(",", ":"), allow_nan=False)
+                except (ValueError, RecursionError):
+                    continue
+
+
 def record_runs(text, results):
     # The UI sees segments. History uses structured executions, never synthetic "[ran code]" prose.
     return [dict(role="assistant", content=text.strip() or "Computation requested.", executions=results),
@@ -539,9 +552,18 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
             "\nFor graph constructions and numerical trends, automatically draw your computed result "
             "in Python with import json and a single output line per figure: "
             'print(json.dumps(dict(type="graph", vertices=n, edges=list(edges)))) for a simple undirected '
-            'graph on 0..n-1 (optional colors=list of integer colors in vertex order), or '
+            'graph on 0..n-1 (optional colors in vertex order and target_degree for a minimum-degree goal), or '
             'print(json.dumps(dict(type="plot", values=list(ys)))) for evenly spaced samples. '
             "Use actual run data. A valid coloring only gives an upper bound.")
+        if adaptive:
+            prompt += (
+                "\nFor iterative searches, print the best actual candidate even when short of the goal. "
+                "Plot measured progress and distinguish samples from exact counts. Summarize long tables. "
+                "Count both endpoints of each added edge. Save progress with "
+                'print("CHECKPOINT", json.dumps(dict(best=best, step=step))). '
+                "A later snippet starting with # load checkpoint on its own line gets the latest dict as state.")
+            if checkpoint is not None:
+                prompt += " A checkpoint is available."
         if req.get("protocol"):
             prompt += "\n" + PROTOCOL_WITH_CODE
         prompt += (f"\nPython rounds remaining: {remaining}. Each run starts fresh and has 15 seconds. "
@@ -567,7 +589,10 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
     budget = min(MAX_OUT, int(req.get("output_budget", MAX_OUT)))
     rounds = min(CODE_ROUNDS, max(0, int(req.get("rounds", CODE_ROUNDS))))
     remaining = rounds
-    for round_ in range(rounds + 3):
+    checkpoint = last_checkpoint(prior)
+    # Only checkpointed Adaptive searches can extend the default budget once.
+    extra = CODE_ROUNDS if adaptive and "rounds" not in req else 0
+    for round_ in range(rounds + extra + 3):
         if cancelled():
             break
         if "output_budget" in req:
@@ -677,6 +702,8 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
         for code in codes[:CODE_RUNS_PER_ROUND]:
             if cancelled():
                 break
+            if checkpoint is not None and code.partition("\n")[0].strip() == "# load checkpoint":
+                code = f"import json; state = json.loads({checkpoint!r})\n" + code.partition("\n")[2]
             if clean_unicode(code) != code:
                 r = dict(code=clean_unicode(code), stdout="", stderr="Invalid Unicode in Python source. Please regenerate it.",
                          exit=1, timed_out=False, ok=False, seconds=0)
@@ -686,16 +713,24 @@ def chat(req, directory=None, on_delta=None, cancelled=lambda: False, on_thinkin
                     "timed_out": False, "ok": False, "seconds": 0}
             results.append(r)
             segment = {"type": "run", **r}
-            if "{" in r["stdout"]:
-                from appendix_b.figures import figures
-                drawings = list(figures(r["stdout"]))
-                if drawings:
-                    segment["figures"] = drawings
+            if "{" in r["stdout"] or "NEAR alive_sample" in r["stdout"]:
+                from appendix_b.figures import attach_figures
+                attach_figures(segment)
+                facts = [f["facts"] for f in segment.get("figures", []) if "facts" in f]
+                if facts:
+                    r["graph_facts"] = facts
             segments.append(segment)
             on_tool(segment)
         if not results:
             turns.append({"role": "assistant", "content": text or "(stopped)"})
             break
+        saved = last_checkpoint(results)
+        if saved is not None:
+            if extra and saved != checkpoint:
+                remaining += extra
+                rounds += extra
+                extra = 0
+            checkpoint = saved
         feedback = result_message(results)
         if adaptive and remaining and any(not r["ok"] for r in results):
             guidance = "A check failed. Simplify the failing case and change methods before retrying."

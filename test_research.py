@@ -71,6 +71,17 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(len(fixed_calls), 1)
         self.assertNotIn("Research strategy", fixed_calls[0]["messages"][0]["content"])
 
+    def test_adaptive_checkpoint_reuse(self):
+        first = reply(run='import json; print("CHECKPOINT",json.dumps(dict(best=42)))')
+        next_run = "# load checkpoint\nprint(state['best'] + 1)"
+        r, calls = self.ask(first, *[reply(run=next_run) for _ in range(4)],
+                            reply("Finished."), adaptive=True)
+        self.assertEqual(r["runs"], 5)
+        self.assertEqual(r["segments"][-2]["stdout"].strip(), "43")
+        self.assertIn("Python rounds remaining: 7", calls[1]["messages"][0]["content"])
+        _, calls = self.ask(reply(run="print('CHECKPOINT {}')"), reply("Done."), adaptive=True, rounds=1)
+        self.assertNotIn("tools", calls[-1])
+
     def test_grouped_result_after_last_python_round(self):
         runs = [reply(run="print(168 * 8)") for _ in range(4)]
         answer = "Thus 168×8 = 1,344, including eight automorphisms with trivial underlying permutation."

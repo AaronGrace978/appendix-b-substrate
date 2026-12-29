@@ -224,7 +224,7 @@ dialog::backdrop{background:#03070ecc}
 dialog h3{margin:0 0 10px}
 dialog .row{margin-top:14px}
 aside{gap:18px} .credit{padding-bottom:10px}
-#ledger{min-width:0}#engineNote{min-height:35px}
+#ledger{min-width:0;grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr)}#engineNote{min-height:35px}
 #ledger .run{margin-top:10px} .run .ghost{margin-left:auto}
 #ledger .result>strong{white-space:pre-wrap}
 #projectActions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
@@ -251,7 +251,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
 </head>
 <body>
 <aside>
-  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.3.0</small></div></div>
+  <div class="brand"><img src="icon.png" alt=""><div><b>APPENDIX B</b><small>Research Lab · v1.3.1</small></div></div>
   <nav role="tablist">
     <button role="tab" id="tabChat" aria-selected="true" data-view="chatView"><i></i>Chat</button>
     <button role="tab" id="tabEvidence" aria-selected="false" data-view="evidenceView"><i></i>Evidence</button>
@@ -358,7 +358,7 @@ aside{gap:18px} .credit{padding-bottom:10px}
       <div class="card muted">Check up to 10,000 consecutive values with Integer property. Save the check to change inputs later, or replay a report to compare evidence.</div>
       <button class="secondary" id="deleteProject" hidden>Delete local project</button>
     </div>
-    <div class="out" id="ledger"></div>
+    <div class="out" id="ledger" tabindex="0" role="region" aria-label="Evidence ledger"></div>
   </section>
   <section class="view" id="labView">
     <div class="controls">
